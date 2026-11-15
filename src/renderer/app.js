@@ -1,0 +1,954 @@
+/**
+ * MultiMap Desktop — Client Application Controller
+ * Gère l'orchestration des WebViews cartographiques, la détection des mouvements,
+ * l'anti-boucle infinie (Mutex), le géocodage, la synchronisation des couches
+ * et le journal des événements en temps réel (Event Log).
+ */
+
+// État Global de l'Application
+const state = {
+  lat: 48.8584,
+  lng: 2.2945,
+  zoom: 16,
+  layer: 'map', // 'map' | 'satellite'
+  isSyncActive: true,
+  currentLayout: 'grid-4', // 'single' | 'split-v' | 'split-h' | 'grid-4'
+  activeTabId: 'google',
+  lastInteractedProvider: null,
+  isApplyingSync: false,
+  crosshairVisible: false,
+  activePanes: ['google', 'bing', 'apple', 'yandex'],
+  logs: [],
+  logFilter: 'all',
+  autoScrollLogs: true,
+  isLogsOpen: false
+};
+
+// Références DOM
+const elements = {
+  viewsContainer: document.getElementById('viewsContainer'),
+  tabsNav: document.getElementById('tabsNav'),
+  coordsDisplay: document.getElementById('coordsDisplay'),
+  zoomDisplay: document.getElementById('zoomDisplay'),
+  coordsPill: document.getElementById('coordsPill'),
+  copyTooltip: document.getElementById('copyTooltip'),
+  btnLayerMap: document.getElementById('btnLayerMap'),
+  btnLayerSatellite: document.getElementById('btnLayerSatellite'),
+  btnToggleSync: document.getElementById('btnToggleSync'),
+  syncStatusText: document.getElementById('syncStatusText'),
+  btnToggleCrosshair: document.getElementById('btnToggleCrosshair'),
+  crosshairOverlay: document.getElementById('crosshairOverlay'),
+  globalSearchInput: document.getElementById('globalSearchInput'),
+  searchResultsDropdown: document.getElementById('searchResultsDropdown'),
+  searchSpinner: document.getElementById('searchSpinner'),
+  btnBookmarksMenu: document.getElementById('btnBookmarksMenu'),
+  bookmarksDropdown: document.getElementById('bookmarksDropdown'),
+  bookmarksList: document.getElementById('bookmarksList'),
+  btnAddBookmark: document.getElementById('btnAddBookmark'),
+  btnReloadAll: document.getElementById('btnReloadAll'),
+  btnToggleLogs: document.getElementById('btnToggleLogs'),
+  logsDrawer: document.getElementById('logsDrawer'),
+  logsBody: document.getElementById('logsBody'),
+  logCounter: document.getElementById('logCounter'),
+  logBadge: document.getElementById('logBadge'),
+  logFilterSelect: document.getElementById('logFilterSelect'),
+  btnClearLogs: document.getElementById('btnClearLogs'),
+  btnCopyLogs: document.getElementById('btnCopyLogs'),
+  btnToggleAutoScroll: document.getElementById('btnToggleAutoScroll'),
+  btnCloseLogs: document.getElementById('btnCloseLogs'),
+  syncToast: document.getElementById('syncToast'),
+  toastMessage: document.getElementById('toastMessage')
+};
+
+// Registre des WebViews créées : id -> DOMElement
+const webviews = new Map();
+
+// Signets préconfigurés
+const DEFAULT_BOOKMARKS = [
+  { name: 'Tour Eiffel, Paris', lat: 48.8584, lng: 2.2945, zoom: 16 },
+  { name: 'Mont-Saint-Michel, France', lat: 48.6360, lng: -1.5115, zoom: 16 },
+  { name: 'Times Square, New York', lat: 40.7580, lng: -73.9855, zoom: 16 },
+  { name: 'Shibuya Crossing, Tokyo', lat: 35.6595, lng: 139.7005, zoom: 17 },
+  { name: 'Pyramides de Gizeh, Égypte', lat: 29.9792, lng: 31.1342, zoom: 16 },
+  { name: 'Grand Canyon, États-Unis', lat: 36.0544, lng: -112.1401, zoom: 14 }
+];
+
+let bookmarks = [];
+let isStartupGracePeriod = true;
+
+/* ==========================================================================
+   INITIALISATION
+   ========================================================================== */
+function isPaneVisible(providerId) {
+  const pane = document.getElementById(`pane-${providerId}`);
+  if (!pane) return false;
+  return !pane.classList.contains('hidden-pane');
+}
+
+function init() {
+  loadBookmarks();
+  buildTabs();
+  buildPanes();
+  setupEventListeners();
+  updateCoordsUI();
+  updateLayoutUI();
+
+  // Fin de la période de stabilisation initiale après 2,5s
+  setTimeout(() => {
+    isStartupGracePeriod = false;
+    logEvent('system', 'STARTUP_READY', 'Période de stabilisation initiale terminée. Synchronisation active.');
+  }, 2500);
+
+  // Polling natif régulier via Chromium getURL() pour capter les mouvements sur les vues actives
+  const lastPolledUrls = new Map();
+  setInterval(() => {
+    if (isStartupGracePeriod || !state.isSyncActive || state.isApplyingSync) return;
+
+    PROVIDERS.forEach((p) => {
+      // Ignorer les panneaux masqués en arrière-plan
+      if (!isPaneVisible(p.id)) return;
+
+      const wv = webviews.get(p.id);
+      if (!wv || typeof wv.getURL !== 'function') return;
+
+      try {
+        const currentUrl = wv.getURL();
+        if (currentUrl && currentUrl !== lastPolledUrls.get(p.id)) {
+          lastPolledUrls.set(p.id, currentUrl);
+          handleUrlChange(p, currentUrl);
+        }
+      } catch (err) {}
+    });
+  }, 250);
+
+  logEvent('system', 'INIT', `MultiMap Desktop initialisé — Tandem par défaut Google & Bing Maps à Paris [${state.lat}, ${state.lng}].`);
+}
+
+/* ==========================================================================
+   CONSOLE / JOURNAL DES ÉVÉNEMENTS (LOG SYSTEM)
+   ========================================================================== */
+function logEvent(source, action, message) {
+  const now = new Date();
+  const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}.${String(now.getMilliseconds()).padStart(3, '0')}`;
+
+  const entry = {
+    id: Date.now() + Math.random(),
+    time: timeStr,
+    source,
+    action,
+    message
+  };
+
+  state.logs.push(entry);
+  if (state.logs.length > 500) {
+    state.logs.shift();
+  }
+
+  // Mettre à jour les badges compteurs
+  const count = state.logs.length;
+  if (elements.logCounter) elements.logCounter.textContent = count;
+  if (elements.logBadge) elements.logBadge.textContent = `${count} événement${count > 1 ? 's' : ''}`;
+
+  // Affichage immédiat si le filtre courant correspond
+  if (state.logFilter === 'all' || state.logFilter === source) {
+    appendLogToDom(entry);
+  }
+}
+
+function appendLogToDom(entry) {
+  if (!elements.logsBody) return;
+  const emptyState = elements.logsBody.querySelector('.log-empty-state');
+  if (emptyState) {
+    emptyState.remove();
+  }
+
+  const row = document.createElement('div');
+  row.className = 'log-entry';
+  row.dataset.source = entry.source;
+  row.innerHTML = `
+    <span class="log-time">${entry.time}</span>
+    <span class="log-tag ${entry.source}">${entry.source}</span>
+    <span class="log-action">[${entry.action}]</span>
+    <span class="log-msg">${entry.message}</span>
+  `;
+
+  elements.logsBody.appendChild(row);
+
+  if (state.autoScrollLogs) {
+    elements.logsBody.scrollTop = elements.logsBody.scrollHeight;
+  }
+}
+
+function refreshLogsView() {
+  if (!elements.logsBody) return;
+  elements.logsBody.innerHTML = '';
+  const filtered = state.logFilter === 'all'
+    ? state.logs
+    : state.logs.filter((l) => l.source === state.logFilter);
+
+  if (filtered.length === 0) {
+    elements.logsBody.innerHTML = '<div class="log-empty-state">Aucun événement enregistré pour ce filtre.</div>';
+    return;
+  }
+
+  filtered.forEach(appendLogToDom);
+}
+
+function toggleLogsDrawer() {
+  state.isLogsOpen = !state.isLogsOpen;
+  elements.logsDrawer.classList.toggle('collapsed', !state.isLogsOpen);
+  elements.btnToggleLogs.classList.toggle('active', state.isLogsOpen);
+  if (state.isLogsOpen && state.autoScrollLogs && elements.logsBody) {
+    elements.logsBody.scrollTop = elements.logsBody.scrollHeight;
+  }
+}
+
+function clearAllLogs() {
+  state.logs = [];
+  if (elements.logCounter) elements.logCounter.textContent = '0';
+  if (elements.logBadge) elements.logBadge.textContent = '0 événements';
+  if (elements.logsBody) {
+    elements.logsBody.innerHTML = '<div class="log-empty-state">Console vidée. En attente des prochains événements...</div>';
+  }
+  showToast('Journal des logs effacé');
+}
+
+function copyTextSafely(text, successMessage = 'Copié dans le presse-papier !') {
+  if (window.multimap && typeof window.multimap.writeClipboard === 'function') {
+    try {
+      window.multimap.writeClipboard(text);
+      if (successMessage) showToast(successMessage);
+      return true;
+    } catch (e) {}
+  }
+
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(text).then(() => {
+      if (successMessage) showToast(successMessage);
+    }).catch(() => {
+      fallbackCopyText(text, successMessage);
+    });
+    return true;
+  }
+
+  fallbackCopyText(text, successMessage);
+  return true;
+}
+
+function fallbackCopyText(text, successMessage) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const successful = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (successful && successMessage) {
+      showToast(successMessage);
+    }
+  } catch (err) {
+    showToast('Erreur lors de la copie');
+  }
+}
+
+function copyAllLogsToClipboard() {
+  if (state.logs.length === 0) {
+    showToast('Aucun log à copier');
+    return;
+  }
+
+  const text = state.logs
+    .map((l) => `[${l.time}] [${l.source.toUpperCase()}] [${l.action}] ${l.message.replace(/<[^>]*>/g, '')}`)
+    .join('\n');
+
+  copyTextSafely(text, `${state.logs.length} logs copiés dans le presse-papier !`);
+}
+
+/* ==========================================================================
+   CONSTRUCTION DE L'INTERFACE
+   ========================================================================== */
+function buildTabs() {
+  elements.tabsNav.innerHTML = '';
+  PROVIDERS.forEach((p) => {
+    const btn = document.createElement('button');
+    btn.className = `tab-btn ${p.id === state.activeTabId ? 'active' : ''}`;
+    btn.dataset.id = p.id;
+    btn.innerHTML = `
+      <span class="tab-indicator"></span>
+      <span class="tab-icon">${p.icon}</span>
+      <span class="tab-name">${p.name}</span>
+    `;
+    btn.addEventListener('click', () => switchActiveTab(p.id));
+    elements.tabsNav.appendChild(btn);
+  });
+}
+
+function buildPanes() {
+  elements.viewsContainer.innerHTML = '';
+  webviews.clear();
+
+  const preloadPath = window.multimap ? window.multimap.webviewPreloadPath : '';
+
+  PROVIDERS.forEach((p, index) => {
+    const pane = document.createElement('div');
+    pane.className = `map-pane ${index !== 0 ? 'hidden-pane' : ''}`;
+    pane.id = `pane-${p.id}`;
+    pane.dataset.providerId = p.id;
+
+    // Barre d'outils individuelle pour chaque panneau en mode grille
+    const toolbar = document.createElement('div');
+    toolbar.className = 'pane-toolbar';
+    toolbar.innerHTML = `
+      <div class="pane-title-group">
+        <span>${p.icon}</span>
+        <strong>${p.name}</strong>
+      </div>
+      <div class="pane-actions">
+        <button class="pane-btn btn-pane-reload" title="Recharger cette carte">🔄</button>
+        <button class="pane-btn btn-pane-external" title="Ouvrir dans le navigateur externe">↗</button>
+      </div>
+    `;
+
+    // Conteneur de la WebView
+    const webviewWrapper = document.createElement('div');
+    webviewWrapper.className = 'pane-webview-wrapper';
+
+    const wv = document.createElement('webview');
+    wv.id = `wv-${p.id}`;
+    wv.setAttribute('allowpopups', 'true');
+    wv.setAttribute('partition', 'persist:multimap');
+    if (preloadPath) {
+      wv.setAttribute('preload', preloadPath);
+    }
+
+    // URL initiale générée
+    const initialUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+    wv.src = initialUrl;
+
+    // Écoute des événements de la WebView
+    attachWebviewEvents(wv, p);
+
+    webviewWrapper.appendChild(wv);
+    pane.appendChild(toolbar);
+    pane.appendChild(webviewWrapper);
+    elements.viewsContainer.appendChild(pane);
+
+    webviews.set(p.id, wv);
+
+    // Suivi de l'interaction utilisateur pour désigner le panneau actif (Maître)
+    const markAsActiveMaster = () => {
+      state.lastInteractedProvider = p.id;
+    };
+    pane.addEventListener('mouseenter', markAsActiveMaster);
+    pane.addEventListener('mousedown', markAsActiveMaster);
+    pane.addEventListener('pointerdown', markAsActiveMaster);
+    pane.addEventListener('wheel', markAsActiveMaster, { passive: true });
+
+    // Boutons de toolbar du pane
+    toolbar.querySelector('.btn-pane-reload').addEventListener('click', () => {
+      wv.reload();
+      logEvent(p.id, 'RELOAD', `Rechargement manuel demandé pour ${p.name}.`);
+    });
+
+    toolbar.querySelector('.btn-pane-external').addEventListener('click', () => {
+      const currentUrl = wv.getURL ? wv.getURL() : p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+      logEvent(p.id, 'EXTERNAL_OPEN', `Ouverture externe de ${p.name} : ${currentUrl}`);
+      if (window.multimap && window.multimap.openExternal) {
+        window.multimap.openExternal(currentUrl);
+      } else {
+        window.open(currentUrl, '_blank');
+      }
+    });
+  });
+}
+
+/* ==========================================================================
+   GESTION DES ÉVÉNEMENTS DES WEBVIEWS (SYNCHRONISATION)
+   ========================================================================== */
+function attachWebviewEvents(wv, provider) {
+  // 1. Écoute des messages envoyés par le script webview-preload
+  wv.addEventListener('ipc-message', (event) => {
+    if (event.channel === 'user-interaction') {
+      state.lastInteractedProvider = provider.id;
+    }
+    if (event.channel === 'url-changed') {
+      const newUrl = event.args[0];
+      handleUrlChange(provider, newUrl);
+    }
+  });
+
+  // 2. Écoute de la navigation interne (fallback si pushState n'est pas hooké)
+  wv.addEventListener('did-navigate-in-page', (event) => {
+    handleUrlChange(provider, event.url);
+  });
+
+  // 3. Écoute de la navigation générale du frame
+  wv.addEventListener('did-navigate', (event) => {
+    handleUrlChange(provider, event.url);
+  });
+
+  wv.addEventListener('did-finish-load', () => {
+    logEvent(provider.id, 'LOAD_COMPLETE', `Service <strong>${provider.name}</strong> chargé et opérationnel.`);
+  });
+}
+
+/**
+ * Traite le changement d'URL d'un fournisseur
+ */
+let syncDebounceTimer = null;
+function handleUrlChange(sourceProvider, newUrl) {
+  // 1. Ignorer pendant la phase de démarrage, si sync est désactivée ou si une sync est en cours
+  if (isStartupGracePeriod || !state.isSyncActive || state.isApplyingSync) return;
+
+  // 2. Ignorer formellement tout changement venant d'un panneau masqué / en arrière-plan
+  if (!isPaneVisible(sourceProvider.id)) return;
+
+  // 3. Si l'utilisateur est en train d'interagir activement avec un autre panneau, ignorer les échos du panneau suiveur
+  if (state.lastInteractedProvider && sourceProvider.id !== state.lastInteractedProvider) {
+    return;
+  }
+
+  const parsed = sourceProvider.parseUrl(newUrl);
+  if (!parsed || isNaN(parsed.lat) || isNaN(parsed.lng)) return;
+
+  // Calculer l'écart avec les coordonnées courantes
+  const latDiff = Math.abs(state.lat - parsed.lat);
+  let lngDiff = Math.abs(state.lng - parsed.lng);
+  if (lngDiff > 180) lngDiff = 360 - lngDiff; // Franchissement du méridien 180°
+  const zoomDiff = parsed.zoom ? Math.abs(state.zoom - parsed.zoom) : 0;
+
+  // Seuil adaptatif selon le niveau de zoom : à zoom élevé (16), ~0.00005° (~5m).
+  // À faible zoom (2-5), le seuil s'adapte à la résolution des pixels pour éviter les micro-oscillations entre projections.
+  const coordThreshold = Math.max(0.00005, 360 / Math.pow(2, state.zoom + 8));
+  const zoomThreshold = 0.25;
+
+  if (latDiff > coordThreshold || lngDiff > coordThreshold || zoomDiff > zoomThreshold) {
+    const clampedLat = Math.max(-85.0511, Math.min(85.0511, parsed.lat));
+    const clampedLng = ((parsed.lng + 180) % 360 + 360) % 360 - 180;
+    const clampedZoom = Math.max(2, Math.min(20, parsed.zoom || state.zoom));
+
+    state.lat = clampedLat;
+    state.lng = clampedLng;
+    state.zoom = Math.round(clampedZoom * 10) / 10;
+
+    logEvent(sourceProvider.id, 'MOUVEMENT', `Déplacement vers <span class="highlight">[${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}]</span> (Zoom ${state.zoom}) | Couche: <span class="badge-param">${parsed.layer || state.layer}</span>`);
+
+    // Si la couche a changé (ex: l'utilisateur a cliqué sur Satellite directement dans Google Maps)
+    if (parsed.layer && parsed.layer !== state.layer) {
+      logEvent(sourceProvider.id, 'LAYER_DETECT', `Bascule de couche détectée depuis l'interface native : ${parsed.layer}`);
+      setGlobalLayer(parsed.layer, false);
+    }
+
+    updateCoordsUI();
+
+    // Régulation du déclenchement de la synchronisation vers les autres cartes
+    clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = setTimeout(() => {
+      synchronizeViews(sourceProvider.id);
+    }, 120);
+  }
+}
+
+/**
+ * Propage la position courante vers toutes les autres vues
+ */
+function synchronizeViews(sourceProviderId = null) {
+  if (!state.isSyncActive) return;
+
+  // Verrouillage du Mutex pour bloquer les boucles de rétroaction
+  state.isApplyingSync = true;
+  const targets = PROVIDERS.filter((p) => p.id !== sourceProviderId && isPaneVisible(p.id)).map((p) => p.name).join(', ');
+
+  logEvent('sync', 'MUTEX_ACQUIRE', `Verrouillage anti-écho acquis. Source: <strong>${sourceProviderId || 'Globale'}</strong>`);
+  logEvent('sync', 'SYNC_DISPATCH', `Propagation vers <span class="highlight">${targets || 'aucune cible'}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${Math.round(state.zoom)})`);
+
+  PROVIDERS.forEach((p) => {
+    if (p.id === sourceProviderId) return; // Ne pas ré-impacter la carte source
+    if (!isPaneVisible(p.id)) return; // Ne synchroniser QUE les panneaux actuellement visibles
+
+    const wv = webviews.get(p.id);
+    if (!wv) return;
+
+    const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+
+    if (p.id === 'bing') {
+      // Pour Bing Maps, tenter setView en premier, puis update-url, avec repli sécurisé sur loadURL
+      wv.executeJavaScript(`
+        (function() {
+          try {
+            if (window.Microsoft && window.Microsoft.Maps) {
+              for (let k in window) {
+                if (window[k] && typeof window[k].setView === 'function' && typeof window[k].getCenter === 'function') {
+                  window[k].setView({
+                    center: new Microsoft.Maps.Location(${state.lat}, ${state.lng}),
+                    zoom: ${Math.round(state.zoom)},
+                    animate: false
+                  });
+                  return true;
+                }
+              }
+            }
+          } catch(e) {}
+          return false;
+        })()
+      `).then((handled) => {
+        if (!handled) {
+          try {
+            wv.send('update-url', targetUrl);
+          } catch (e) {
+            if (wv.loadURL) {
+              wv.loadURL(targetUrl).catch(() => {});
+            }
+          }
+        }
+      }).catch(() => {
+        try {
+          wv.send('update-url', targetUrl);
+        } catch (e) {
+          if (wv.loadURL) {
+            wv.loadURL(targetUrl).catch(() => {});
+          }
+        }
+      });
+    } else {
+      try {
+        // Envoyer un message IPC au preload pour navigation fluide
+        wv.send('update-url', targetUrl);
+      } catch (err) {
+        if (wv.loadURL) {
+          wv.loadURL(targetUrl).catch(() => {});
+        }
+      }
+    }
+  });
+
+  showToast(`Synchronisé sur ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${Math.round(state.zoom)})`);
+
+  // Libération du Mutex après stabilisation
+  setTimeout(() => {
+    state.isApplyingSync = false;
+    logEvent('sync', 'MUTEX_RELEASE', 'Verrouillage anti-écho libéré.');
+  }, 400);
+}
+
+/* ==========================================================================
+   CONTRÔLE DES COUCHES (PLAN / SATELLITE)
+   ========================================================================== */
+function setGlobalLayer(newLayer, triggerSync = true) {
+  if (state.layer === newLayer && !triggerSync) return;
+  state.layer = newLayer;
+
+  if (newLayer === 'satellite') {
+    elements.btnLayerSatellite.classList.add('active');
+    elements.btnLayerMap.classList.remove('active');
+  } else {
+    elements.btnLayerMap.classList.add('active');
+    elements.btnLayerSatellite.classList.remove('active');
+  }
+
+  logEvent('sync', 'LAYER_SWITCH', `Bascule globale vers le mode <span class="highlight">${newLayer === 'satellite' ? 'IMAGERIE SATELLITE' : 'PLAN VECTORIEL'}</span>`);
+
+  if (triggerSync) {
+    state.isApplyingSync = true;
+    PROVIDERS.forEach((p) => {
+      const wv = webviews.get(p.id);
+      if (!wv) return;
+      const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+
+      if (p.id === 'google') {
+        try {
+          wv.send('set-layer', newLayer);
+        } catch (e) {}
+
+        setTimeout(() => {
+          if (wv.loadURL) {
+            wv.loadURL(targetUrl).catch(() => {});
+          } else {
+            wv.src = targetUrl;
+          }
+        }, 120);
+      } else if (p.id === 'bing') {
+        try {
+          wv.send('update-url', targetUrl);
+        } catch (e) {
+          if (wv.loadURL) {
+            wv.loadURL(targetUrl).catch(() => {});
+          } else {
+            wv.src = targetUrl;
+          }
+        }
+      } else {
+        try {
+          wv.send('update-url', targetUrl);
+        } catch (e) {
+          wv.src = targetUrl;
+        }
+      }
+    });
+
+    showToast(`Mode ${newLayer === 'satellite' ? 'Imagerie Satellite' : 'Plan Vectoriel'} activé`);
+
+    setTimeout(() => {
+      state.isApplyingSync = false;
+      logEvent('sync', 'MUTEX_RELEASE', 'Verrouillage calque libéré.');
+    }, 600);
+  }
+}
+
+/* ==========================================================================
+   NAVIGATION & GESTION DES ONGLETS / LAYOUTS
+   ========================================================================== */
+function switchActiveTab(tabId) {
+  state.activeTabId = tabId;
+  logEvent('system', 'TAB_SELECT', `Affichage de l'onglet <strong>${tabId.toUpperCase()}</strong>`);
+
+  // Mise à jour de la barre d'onglets
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.id === tabId);
+  });
+
+  // Si l'utilisateur clique sur un onglet précis, on bascule en mode vue unique pour afficher ce service
+  if (state.currentLayout !== 'single') {
+    setLayout('single');
+  } else {
+    updatePanesVisibility();
+  }
+}
+
+function setLayout(layoutMode) {
+  state.currentLayout = layoutMode;
+  logEvent('system', 'LAYOUT_CHANGE', `Changement de disposition : <strong>${layoutMode.toUpperCase()}</strong>`);
+
+  // Mise à jour de la classe CSS du conteneur
+  elements.viewsContainer.className = `views-container layout-${layoutMode}`;
+
+  // Mise à jour des boutons de layout
+  document.querySelectorAll('.layout-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.layout === layoutMode);
+  });
+
+  updatePanesVisibility();
+}
+
+function updatePanesVisibility() {
+  const allPanes = Array.from(document.querySelectorAll('.map-pane'));
+
+  if (state.currentLayout === 'single') {
+    allPanes.forEach((pane) => {
+      pane.classList.toggle('hidden-pane', pane.dataset.providerId !== state.activeTabId);
+    });
+  } else if (state.currentLayout === 'split-v' || state.currentLayout === 'split-h') {
+    // Affiche Google Maps et Bing Maps côte-à-côte
+    allPanes.forEach((pane, idx) => {
+      pane.classList.toggle('hidden-pane', idx >= 2);
+    });
+  } else if (state.currentLayout === 'grid-4') {
+    // Affiche les 4 cartes majeures (Google, Bing, Apple, Yandex)
+    allPanes.forEach((pane, idx) => {
+      pane.classList.toggle('hidden-pane', idx >= 4);
+    });
+  }
+}
+
+function updateLayoutUI() {
+  setLayout(state.currentLayout);
+}
+
+/* ==========================================================================
+   RECHERCHE UNIVERSELLE & GÉOCODAGE (NOMINATIM OSM)
+   ========================================================================== */
+let searchDebounce = null;
+function handleSearchInput(e) {
+  const query = e.target.value.trim();
+
+  // Détection directe de coordonnées "lat, lng"
+  const coordsMatch = query.match(/^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/);
+  if (coordsMatch && e.key === 'Enter') {
+    const lat = parseFloat(coordsMatch[1]);
+    const lng = parseFloat(coordsMatch[2]);
+    logEvent('system', 'COORD_INPUT', `Saisie directe de coordonnées: [${lat}, ${lng}]`);
+    jumpToCoordinates(lat, lng, 16);
+    elements.searchResultsDropdown.classList.add('hidden');
+    return;
+  }
+
+  if (e.key === 'Enter' && query.length > 1) {
+    executeGeocoding(query);
+    return;
+  }
+
+  // Suggestions avec debounce
+  clearTimeout(searchDebounce);
+  if (query.length < 3) {
+    elements.searchResultsDropdown.classList.add('hidden');
+    return;
+  }
+
+  searchDebounce = setTimeout(() => {
+    fetchSuggestions(query);
+  }, 350);
+}
+
+async function fetchSuggestions(query) {
+  elements.searchSpinner.classList.remove('hidden');
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`;
+    const res = await fetch(url, {
+      headers: { 'Accept-Language': 'fr,en' }
+    });
+    const data = await res.json();
+    renderSearchResults(data);
+  } catch (err) {
+    console.error('[MultiMap] Erreur de recherche :', err);
+  } finally {
+    elements.searchSpinner.classList.add('hidden');
+  }
+}
+
+async function executeGeocoding(query) {
+  elements.searchSpinner.classList.remove('hidden');
+  logEvent('system', 'GEOCODE_QUERY', `Recherche géocodée pour "${query}"`);
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
+    const res = await fetch(url);
+    const data = await res.json();
+    if (data && data.length > 0) {
+      const lat = parseFloat(data[0].lat);
+      const lng = parseFloat(data[0].lon);
+      logEvent('system', 'GEOCODE_RESULT', `Résultat trouvé pour "${query}" : [${lat.toFixed(6)}, ${lng.toFixed(6)}] (${data[0].display_name})`);
+      jumpToCoordinates(lat, lng, 15);
+      elements.searchResultsDropdown.classList.add('hidden');
+    } else {
+      logEvent('system', 'GEOCODE_EMPTY', `Aucun résultat pour "${query}"`);
+      showToast('Aucun résultat trouvé pour cette recherche.');
+    }
+  } catch (err) {
+    console.error('[MultiMap] Erreur géocodage :', err);
+  } finally {
+    elements.searchSpinner.classList.add('hidden');
+  }
+}
+
+function renderSearchResults(results) {
+  if (!results || results.length === 0) {
+    elements.searchResultsDropdown.classList.add('hidden');
+    return;
+  }
+
+  elements.searchResultsDropdown.innerHTML = '';
+  results.forEach((item) => {
+    const div = document.createElement('div');
+    div.className = 'search-result-item';
+    div.innerHTML = `
+      <span class="result-icon">📍</span>
+      <span class="result-name" title="${item.display_name}">${item.display_name}</span>
+    `;
+    div.addEventListener('click', () => {
+      const lat = parseFloat(item.lat);
+      const lng = parseFloat(item.lon);
+      logEvent('system', 'SUGGESTION_PICK', `Sélection du lieu : ${item.display_name.split(',')[0]} -> [${lat.toFixed(6)}, ${lng.toFixed(6)}]`);
+      jumpToCoordinates(lat, lng, 15);
+      elements.globalSearchInput.value = item.display_name.split(',')[0];
+      elements.searchResultsDropdown.classList.add('hidden');
+    });
+    elements.searchResultsDropdown.appendChild(div);
+  });
+
+  elements.searchResultsDropdown.classList.remove('hidden');
+}
+
+function jumpToCoordinates(lat, lng, zoom = 16) {
+  state.lat = Math.max(-85.0511, Math.min(85.0511, lat));
+  state.lng = ((lng + 180) % 360 + 360) % 360 - 180;
+  state.zoom = Math.max(2, Math.min(20, zoom));
+  state.lastInteractedProvider = null; // Réinitialise la carte maîtresse lors d'un saut global
+  updateCoordsUI();
+  synchronizeViews(null);
+}
+
+/* ==========================================================================
+   FAVORIS / SIGNETS
+   ========================================================================== */
+function loadBookmarks() {
+  const saved = localStorage.getItem('multimap_bookmarks');
+  if (saved) {
+    try {
+      bookmarks = JSON.parse(saved);
+    } catch (e) {
+      bookmarks = DEFAULT_BOOKMARKS;
+    }
+  } else {
+    bookmarks = DEFAULT_BOOKMARKS;
+  }
+  renderBookmarksList();
+}
+
+function renderBookmarksList() {
+  elements.bookmarksList.innerHTML = '';
+  bookmarks.forEach((b) => {
+    const item = document.createElement('div');
+    item.className = 'bookmark-item';
+    item.innerHTML = `
+      <span>📌</span>
+      <span style="flex: 1;">${b.name}</span>
+      <span style="color: var(--text-dim); font-size: 10px;">z${b.zoom}</span>
+    `;
+    item.addEventListener('click', () => {
+      logEvent('system', 'BOOKMARK_CLICK', `Chargement du favori : "${b.name}" -> [${b.lat}, ${b.lng}] (Zoom ${b.zoom})`);
+      jumpToCoordinates(b.lat, b.lng, b.zoom);
+      elements.bookmarksDropdown.classList.add('hidden');
+    });
+    elements.bookmarksList.appendChild(item);
+  });
+}
+
+function addCurrentAsBookmark() {
+  const name = prompt('Nom du repère pour cette position :', `Position ${state.lat.toFixed(3)}, ${state.lng.toFixed(3)}`);
+  if (!name) return;
+
+  bookmarks.push({
+    name,
+    lat: state.lat,
+    lng: state.lng,
+    zoom: state.zoom
+  });
+
+  localStorage.setItem('multimap_bookmarks', JSON.stringify(bookmarks));
+  renderBookmarksList();
+  logEvent('system', 'BOOKMARK_ADD', `Nouveau repère sauvegardé : "${name}" [${state.lat.toFixed(4)}, ${state.lng.toFixed(4)}]`);
+  showToast(`Repère "${name}" enregistré !`);
+}
+
+/* ==========================================================================
+   AFFICHAGE ET FEEDBACKS UI
+   ========================================================================== */
+function updateCoordsUI() {
+  elements.coordsDisplay.textContent = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
+  elements.zoomDisplay.textContent = Math.round(state.zoom);
+}
+
+function copyCoordsToClipboard() {
+  const text = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
+  copyTextSafely(text, 'Coordonnées copiées !');
+  elements.copyTooltip.classList.add('visible');
+  logEvent('system', 'CLIPBOARD_COPY', `Coordonnées copiées : ${text}`);
+  setTimeout(() => {
+    elements.copyTooltip.classList.remove('visible');
+  }, 1500);
+}
+
+let toastTimer = null;
+function showToast(message) {
+  elements.toastMessage.textContent = message;
+  elements.syncToast.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    elements.syncToast.classList.add('hidden');
+  }, 2200);
+}
+
+/* ==========================================================================
+   ÉCOUTEURS D'ÉVÉNEMENTS GÉNÉRAUX
+   ========================================================================== */
+function setupEventListeners() {
+  // Changement de calque (Plan / Satellite)
+  elements.btnLayerMap.addEventListener('click', () => setGlobalLayer('map', true));
+  elements.btnLayerSatellite.addEventListener('click', () => setGlobalLayer('satellite', true));
+
+  // Bascule du statut de synchronisation
+  elements.btnToggleSync.addEventListener('click', () => {
+    state.isSyncActive = !state.isSyncActive;
+    elements.btnToggleSync.classList.toggle('active', state.isSyncActive);
+    elements.btnToggleSync.classList.toggle('paused', !state.isSyncActive);
+    elements.syncStatusText.textContent = state.isSyncActive ? 'Sync Activée' : 'Sync en Pause';
+    logEvent('sync', 'SYNC_TOGGLE', `Synchronisation automatique ${state.isSyncActive ? 'ACTIVÉE' : 'MISE EN PAUSE'}`);
+    showToast(state.isSyncActive ? 'Synchronisation activée' : 'Synchronisation mise en pause');
+  });
+
+  // Réticule central
+  elements.btnToggleCrosshair.addEventListener('click', () => {
+    state.crosshairVisible = !state.crosshairVisible;
+    elements.crosshairOverlay.classList.toggle('hidden', !state.crosshairVisible);
+    elements.btnToggleCrosshair.classList.toggle('active', state.crosshairVisible);
+    logEvent('system', 'CROSSHAIR', `Réticule central d'alignement : ${state.crosshairVisible ? 'AFFICHÉ' : 'MASQUÉ'}`);
+  });
+
+  // Copie des coordonnées
+  elements.coordsPill.addEventListener('click', copyCoordsToClipboard);
+
+  // Recherche
+  elements.globalSearchInput.addEventListener('keyup', handleSearchInput);
+
+  // Fermer la recherche et les favoris lors d'un clic en dehors
+  document.addEventListener('click', (e) => {
+    if (!elements.searchResultsDropdown.contains(e.target) && e.target !== elements.globalSearchInput) {
+      elements.searchResultsDropdown.classList.add('hidden');
+    }
+    if (!elements.bookmarksDropdown.contains(e.target) && !elements.btnBookmarksMenu.contains(e.target)) {
+      elements.bookmarksDropdown.classList.add('hidden');
+    }
+  });
+
+  // Favoris
+  elements.btnBookmarksMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    elements.bookmarksDropdown.classList.toggle('hidden');
+  });
+  elements.btnAddBookmark.addEventListener('click', addCurrentAsBookmark);
+
+  // Recharger tout
+  elements.btnReloadAll.addEventListener('click', () => {
+    webviews.forEach((wv) => wv.reload());
+    logEvent('system', 'RELOAD_ALL', 'Rafraîchissement global de toutes les cartes.');
+    showToast('Toutes les cartes sont en cours de rafraîchissement');
+  });
+
+  // Console de logs
+  elements.btnToggleLogs.addEventListener('click', toggleLogsDrawer);
+  elements.btnCloseLogs.addEventListener('click', toggleLogsDrawer);
+  elements.btnClearLogs.addEventListener('click', clearAllLogs);
+  elements.btnCopyLogs.addEventListener('click', copyAllLogsToClipboard);
+
+  elements.btnToggleAutoScroll.addEventListener('click', () => {
+    state.autoScrollLogs = !state.autoScrollLogs;
+    elements.btnToggleAutoScroll.classList.toggle('active', state.autoScrollLogs);
+    showToast(state.autoScrollLogs ? 'Défilement auto activé' : 'Défilement auto en pause');
+  });
+
+  elements.logFilterSelect.addEventListener('change', (e) => {
+    state.logFilter = e.target.value;
+    refreshLogsView();
+  });
+
+  // Sélecteurs de layout
+  document.querySelectorAll('.layout-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setLayout(btn.dataset.layout);
+    });
+  });
+
+  // Raccourcis clavier
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+      e.preventDefault();
+      elements.globalSearchInput.focus();
+      elements.globalSearchInput.select();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === 'l') {
+      e.preventDefault();
+      toggleLogsDrawer();
+    }
+    if (e.key === 'F11') {
+      if (window.multimap && window.multimap.maximizeWindow) {
+        window.multimap.maximizeWindow();
+      }
+    }
+  });
+}
+
+// Lancement au chargement du DOM
+document.addEventListener('DOMContentLoaded', init);

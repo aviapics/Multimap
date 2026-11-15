@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MultiMap Desktop — Synchronisateur Cartographique</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div id="app" class="app-container">
+    
+    <!-- HEADER SUPÉRIEUR PRINCIPAL -->
+    <header class="app-header">
+      <div class="header-left">
+        <div class="app-logo">
+          <div class="logo-icon-wrapper">
+            <img src="../icon.png" class="logo-img" alt="MultiMap">
+            <div class="logo-pulse"></div>
+          </div>
+          <div class="logo-text">
+            <span class="brand-title">MultiMap</span>
+            <span class="brand-tag">DESKTOP</span>
+          </div>
+        </div>
+
+        <!-- RECHERCHE UNIVERSELLE GÉOCODÉE -->
+        <div class="search-container">
+          <div class="search-input-wrapper">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="globalSearchInput" placeholder="Rechercher une adresse, ville, monument ou 'lat, lng'..." autocomplete="off">
+            <div id="searchSpinner" class="search-spinner hidden"></div>
+            <span class="search-shortcut">Entrée</span>
+          </div>
+          <!-- DROPDOWN RÉSULTATS DE RECHERCHE -->
+          <div id="searchResultsDropdown" class="search-dropdown hidden"></div>
+        </div>
+      </div>
+
+      <!-- CENTRE : COORDONNÉES EN DIRECT -->
+      <div class="header-center">
+        <div class="coords-pill" id="coordsPill" title="Cliquer pour copier les coordonnées">
+          <span class="coords-icon">📍</span>
+          <span class="coords-label">WGS84:</span>
+          <span id="coordsDisplay" class="coords-value">48.858400, 2.294500</span>
+          <span class="coords-separator">|</span>
+          <span class="zoom-label">Zoom</span>
+          <span id="zoomDisplay" class="zoom-value">16</span>
+          <span id="copyTooltip" class="copy-badge">Copié !</span>
+        </div>
+      </div>
+
+      <!-- DROITE : CONTRÔLES GLOBAUX -->
+      <div class="header-right">
+        <!-- BASCULE PLAN / SATELLITE -->
+        <div class="layer-switch-group">
+          <button id="btnLayerMap" class="layer-btn active" title="Passer toutes les cartes en vue Plan vectoriel">
+            <span class="btn-icon">🗺️</span>
+            <span class="btn-label">Plan</span>
+          </button>
+          <button id="btnLayerSatellite" class="layer-btn" title="Passer toutes les cartes en vue Imagerie Satellite">
+            <span class="btn-icon">🛰️</span>
+            <span class="btn-label">Satellite</span>
+          </button>
+        </div>
+
+        <!-- INTERRUPTEUR DE SYNCHRONISATION -->
+        <button id="btnToggleSync" class="action-btn sync-btn active" title="Activer ou désactiver la synchronisation automatique des mouvements">
+          <span class="status-dot"></span>
+          <span class="sync-icon">🔗</span>
+          <span id="syncStatusText" class="btn-label">Sync Activée</span>
+        </button>
+
+        <!-- RÉTICULE CENTRAL -->
+        <button id="btnToggleCrosshair" class="action-btn icon-only-btn" title="Afficher/masquer le réticule central d'alignement">
+          <span>🎯</span>
+        </button>
+
+        <!-- FAVORIS / PRESETS -->
+        <div class="bookmarks-wrapper">
+          <button id="btnBookmarksMenu" class="action-btn icon-only-btn" title="Lieux remarquables & Repères">
+            <span>⭐</span>
+          </button>
+          <div id="bookmarksDropdown" class="bookmarks-dropdown hidden">
+            <div class="dropdown-header">
+              <span>Lieux Remarquables</span>
+              <button id="btnAddBookmark" class="btn-tiny">+ Ajouter</button>
+            </div>
+            <div class="bookmarks-list" id="bookmarksList">
+              <!-- Rempli par JavaScript -->
+            </div>
+          </div>
+        </div>
+
+        <!-- RAFRAÎCHIR TOUT -->
+        <button id="btnReloadAll" class="action-btn icon-only-btn" title="Recharger toutes les cartes">
+          <span>🔄</span>
+        </button>
+
+        <!-- CONSOLE DES ÉVÉNEMENTS (LOGS) -->
+        <button id="btnToggleLogs" class="action-btn" title="Afficher la console des événements cartographiques">
+          <span>📜</span>
+          <span class="btn-label">Logs</span>
+          <span id="logCounter" class="badge-counter">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- BARRE D'ONGLETS & SÉLECTEUR DE DISPOSITION (LAYOUT) -->
+    <div class="sub-bar">
+      <!-- SÉLECTION DES ONGLETS -->
+      <nav class="tabs-nav" id="tabsNav">
+        <!-- Rempli dynamiquement pour les fournisseurs -->
+      </nav>
+
+      <!-- SÉLECTEUR DE LAYOUT -->
+      <div class="layout-selector">
+        <span class="layout-label">Affichage :</span>
+        <button class="layout-btn" data-layout="single" title="Onglet unique plein écran">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Onglets</span>
+        </button>
+        <button class="layout-btn" data-layout="split-v" title="Scinder verticalement (2 cartes côte-à-côte)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Duo V</span>
+        </button>
+        <button class="layout-btn" data-layout="split-h" title="Scinder horizontalement (2 cartes superposées)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <line x1="2" y1="8" x2="14" y2="8" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Duo H</span>
+        </button>
+        <button class="layout-btn active" data-layout="grid-4" title="Grille 2x2 (Google, Bing, Apple, Yandex)">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" stroke-width="1.8"/>
+            <line x1="2" y1="8" x2="14" y2="8" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Grille 4</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- CONTENEUR DES CARTES (WEBVIEWS) -->
+    <main id="viewsContainer" class="views-container layout-grid-4">
+      <!-- Les panneaux de cartes (panes) seront injectés dynamiquement ici -->
+    </main>
+
+    <!-- RÉTICULE CENTRAL FLOTTANT (OVERLAY OPTIONNEL) -->
+    <div id="crosshairOverlay" class="crosshair-overlay hidden">
+      <div class="crosshair-circle"></div>
+      <div class="crosshair-line h"></div>
+      <div class="crosshair-line v"></div>
+    </div>
+
+    <!-- NOTIFICATION TOAST DE SYNCHRONISATION -->
+    <div id="syncToast" class="sync-toast hidden">
+      <span class="toast-icon">⚡</span>
+      <span id="toastMessage">Synchronisation effectuée</span>
+    </div>
+
+    <!-- CONSOLE / VOLET DES ÉVÉNEMENTS (LOGS DRAWER) -->
+    <div id="logsDrawer" class="logs-drawer collapsed">
+      <div class="logs-header">
+        <div class="logs-title">
+          <span class="terminal-icon">📟</span>
+          <span class="logs-title-text">Console des Événements Cartographiques</span>
+          <span id="logBadge" class="log-badge-pill">0 événements</span>
+        </div>
+        <div class="logs-controls">
+          <select id="logFilterSelect" class="log-select" title="Filtrer par service">
+            <option value="all">Tous les services</option>
+            <option value="google">Google Maps</option>
+            <option value="bing">Bing Maps</option>
+            <option value="apple">Apple Plans</option>
+            <option value="yandex">Yandex Maps</option>
+            <option value="sync">Moteur Sync</option>
+          </select>
+          <button id="btnClearLogs" class="btn-log-action" title="Effacer tous les logs">🗑️ Vider</button>
+          <button id="btnCopyLogs" class="btn-log-action" title="Copier les logs dans le presse-papier">📋 Copier</button>
+          <button id="btnToggleAutoScroll" class="btn-log-action active" title="Activer / désactiver le défilement automatique">⬇️ Défilement auto</button>
+          <button id="btnCloseLogs" class="btn-log-close" title="Fermer la console">✕</button>
+        </div>
+      </div>
+      <div id="logsBody" class="logs-body">
+        <div class="log-empty-state">En attente des premiers événements cartographiques... Déplacez une carte ou basculez en satellite.</div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="../providers.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
