@@ -517,25 +517,38 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null) {
   targetProviders.forEach((p) => {
     const wv = webviews.get(p.id);
     const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+    const previousView = lastAppliedView.get(p.id);
     lastAppliedView.set(p.id, snapshotView());
 
-    if (p.id === 'bing') {
-      // Pour Bing Maps, tenter setView en premier, puis update-url, avec repli sécurisé sur loadURL
+    // B4 : setView ne change pas le style de Bing. Si la couche a changé, passer par l'URL (style=h|r).
+    const bingLayerChanged = p.id === 'bing' && (!previousView || previousView.layer !== state.layer);
+    if (bingLayerChanged) {
+      try {
+        wv.send('update-url', targetUrl);
+      } catch (e) {
+        if (wv.loadURL) wv.loadURL(targetUrl).catch(() => {});
+      }
+    } else if (p.id === 'bing') {
+      // Pour Bing Maps, tenter setView en premier (objet carte mis en cache dans window.__mmMap),
+      // puis update-url, avec repli sécurisé sur loadURL
       wv.executeJavaScript(`
         (function() {
           try {
-            if (window.Microsoft && window.Microsoft.Maps) {
-              for (let k in window) {
-                if (window[k] && typeof window[k].setView === 'function' && typeof window[k].getCenter === 'function') {
-                  window[k].setView({
-                    center: new Microsoft.Maps.Location(${state.lat}, ${state.lng}),
-                    zoom: ${Math.round(state.zoom)},
-                    animate: false
-                  });
-                  return true;
-                }
+            if (!(window.Microsoft && window.Microsoft.Maps)) return false;
+            const isMap = (o) => o && typeof o.setView === 'function' && typeof o.getCenter === 'function';
+            if (!isMap(window.__mmMap)) {
+              window.__mmMap = null;
+              for (const k in window) {
+                if (isMap(window[k])) { window.__mmMap = window[k]; break; }
               }
             }
+            if (!window.__mmMap) return false;
+            window.__mmMap.setView({
+              center: new Microsoft.Maps.Location(${state.lat}, ${state.lng}),
+              zoom: ${Math.round(state.zoom)},
+              animate: false
+            });
+            return true;
           } catch(e) {}
           return false;
         })()
