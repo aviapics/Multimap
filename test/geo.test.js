@@ -101,3 +101,14 @@ test('shiftLngByPixels : compensation puis décalage du site = position demandé
   // 1000 px à zoom 10 = 1,373° : 179,999° + 1,373° = 181,372° → −178,628°
   assert.ok(Math.abs(Geo.shiftLngByPixels(179.999, 1000, 10) - (-178.627709)) < 1e-5);
 });
+
+test('shiftByPixels : Mercator réversible, vers le haut = vers le nord', () => {
+  const start = { lat: 36.006407, lng: -112.297904 };
+  const up = Geo.shiftByPixels(start, 0, -40, 16);
+  assert.ok(up.lat > start.lat);
+  const back = Geo.shiftByPixels(up, 0, 40, 16);
+  assert.ok(Math.abs(back.lat - start.lat) < 1e-9);
+  assert.ok(Math.abs(back.lng - start.lng) < 1e-9);
+  // Horizontal : identique à shiftLngByPixels
+  assert.ok(Math.abs(Geo.shiftByPixels(start, -210, 0, 15).lng - Geo.shiftLngByPixels(start.lng, -210, 15)) < 1e-12);
+});

@@ -1,8 +1,8 @@
 ﻿# MultiMap Desktop — création d'un raccourci sur le Bureau (F10)
 # Lance l'application sans passer par « npm start ». À exécuter via : npm run shortcut
-# Option : -Gpu pour un raccourci qui lance l'app avec l'accélération matérielle.
+# Option : -Cpu pour un raccourci qui lance l'app SANS accélération matérielle (secours si le GPU pose problème).
 
-param([switch]$Gpu)
+param([switch]$Cpu)
 
 $ErrorActionPreference = 'Stop'
 
@@ -26,9 +26,9 @@ if (-not (Test-Path $icoPath) -and (Test-Path $pngPath)) {
     $icon.Dispose(); $bitmap.Dispose(); $source.Dispose()
 }
 
-$name = if ($Gpu) { 'MultiMap (GPU)' } else { 'MultiMap' }
+$name = if ($Cpu) { 'MultiMap (CPU)' } else { 'MultiMap' }
 $arguments = '"' + $projectDir + '"'
-if ($Gpu) { $arguments += ' --mm-gpu' }
+if ($Cpu) { $arguments += ' --mm-no-gpu' }
 
 $desktop = [Environment]::GetFolderPath('Desktop')
 $shortcutPath = Join-Path $desktop "$name.lnk"

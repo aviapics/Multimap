@@ -17,11 +17,11 @@ if (!gotTheLock) {
   app.quit();
 }
 
-// Accélération matérielle coupée par défaut : contournement d'un bug graphique historique dont la
-// cause n'a pas été documentée. Les 4 cartes WebGL sont alors rendues par le CPU (SwiftShader).
-// P3 : « npm run start:gpu » (argument --mm-gpu) lance l'app AVEC le GPU pour comparer.
-// Si l'affichage est correct en GPU, on pourra inverser le défaut.
-const USE_GPU = process.argv.includes('--mm-gpu');
+// Accélération matérielle (GPU) ACTIVE par défaut depuis le 15/11/2026 : testée et validée sur les
+// 4 cartes WebGL (P3). Elle était coupée auparavant pour contourner un bug graphique jamais documenté.
+// En cas de souci d'affichage : « npm run start:cpu » (argument --mm-no-gpu) rend tout par le CPU
+// (SwiftShader), plus lent mais sans dépendre du pilote graphique.
+const USE_GPU = !process.argv.includes('--mm-no-gpu');
 if (!USE_GPU) {
   app.disableHardwareAcceleration();
 }

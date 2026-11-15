@@ -49,13 +49,13 @@ Prérequis : Windows 10/11, [Node.js](https://nodejs.org/) 18 ou plus.
 
 ```bash
 npm install
-npm start          # lancement normal (accélération matérielle désactivée)
-npm run start:gpu  # lancement AVEC accélération matérielle (voir « Limitations »)
+npm start          # lancement normal (accélération matérielle / GPU active)
+npm run start:cpu  # secours : rendu sans GPU, si l'affichage pose problème
 npm test           # tests unitaires (node:test, sans dépendance)
 npm run shortcut   # crée un raccourci « MultiMap » sur le Bureau (lancement sans terminal)
 ```
 
-Pour un raccourci qui lance l'app avec le GPU : `powershell -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1 -Gpu`.
+Raccourci de secours sans GPU : `powershell -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1 -Cpu`.
 
 ---
 
@@ -75,7 +75,7 @@ Pour un raccourci qui lance l'app avec le GPU : `powershell -ExecutionPolicy Byp
 - **OpenStreetMap** n'a pas d'imagerie satellite : il reste en Plan quand les autres passent en Satellite.
 - Le **curseur miroir** suppose des cartes centrées sur leur panneau : il est décalé sur une carte dont un volet latéral est ouvert (volet « Rechercher » d'Apple).
 - Les formats d'URL des fournisseurs peuvent changer sans préavis : `npm test` contient des URL de référence par fournisseur ; ajoutez-y une URL réelle quand un format évolue.
-- **Accélération matérielle désactivée par défaut** (contournement d'un ancien bug graphique non documenté) : les 4 cartes WebGL sont rendues par le CPU. `npm run start:gpu` permet de vérifier si le GPU fonctionne désormais correctement.
+- **Accélération matérielle** : active par défaut (validée le 15/11/2026). Si l'affichage devient incorrect après une mise à jour du pilote graphique ou d'Electron, `npm run start:cpu` rend tout par le CPU.
 - Le cookie de consentement Google (`SOCS`) est daté : si la page de consentement réapparaît, la redirection automatique sert de repli.
 
 ---

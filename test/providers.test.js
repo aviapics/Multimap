@@ -245,10 +245,35 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
       __mmMap: ml,
       location: { href: 'https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16.0&style=r' }
     });
-    assert.equal(ok, true);
+    assert.equal(ok.ok, true);
     assert.equal(calls[0].center[0], -73); // MapLibre : [lng, lat]
     assert.equal(calls[0].center[1], 40);
     assert.equal(calls[0].zoom, 11);
+  });
+
+  test('Bing / MapLibre : cible placée au centre du PANNEAU, pas du conteneur sous la barre de recherche', () => {
+    const calls = [];
+    // Panneau 960×440 ; conteneur de carte sous une barre de 80 px : top 80, hauteur 360
+    const ml = {
+      easeTo: (o) => calls.push(o),
+      jumpTo: () => { throw new Error('easeTo attendu'); },
+      getZoom: () => 15,
+      getContainer: () => ({ getBoundingClientRect: () => ({ left: 0, top: 80, width: 960, height: 360 }) })
+    };
+    const result = runInFakePage(byId.bing.applyViewScript({ lat: 40, lng: -73, zoom: 16 }), {
+      __mmMap: ml,
+      innerWidth: 960,
+      innerHeight: 440,
+      location: { href: 'https://www.bing.com/maps?cp=40~-73&lvl=16' }
+    });
+    // Centre du panneau y=220, centre du conteneur y=80+180=260 → offset de −40 px (vers le haut)
+    assert.equal(calls[0].offset[0], 0);
+    assert.equal(calls[0].offset[1], -40);
+    assert.equal(calls[0].duration, 0);
+    // Écart renvoyé à l'hôte pour corriger la position que Bing rapporte
+    assert.equal(result.ok, true);
+    assert.equal(result.offsetX, 0);
+    assert.equal(result.offsetY, -40);
   });
 
   test('Bing / MapLibre : pas de décalage si lvl et zoom MapLibre coïncident', () => {

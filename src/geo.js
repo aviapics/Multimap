@@ -51,6 +51,22 @@ const MultiMapGeo = (() => {
     return d / degreesPerPixel(zoom);
   };
 
+  // Ordonnée Web Mercator normalisée (0 = nord, 1 = sud) et réciproque
+  const latToWorldY = (lat) => {
+    const s = Math.sin(clampLat(lat) * Math.PI / 180);
+    return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+  };
+  const worldYToLat = (y) => 180 / Math.PI * Math.atan(Math.sinh(Math.PI - 2 * Math.PI * y));
+
+  // Point situé (dx, dy) pixels plus loin à l'écran (dx > 0 : est, dy > 0 : sud), au zoom donné
+  const shiftByPixels = ({ lat, lng }, dx, dy, zoom) => {
+    const world = 256 * Math.pow(2, zoom);
+    return {
+      lat: clampLat(worldYToLat(latToWorldY(lat) + dy / world)),
+      lng: wrapLng(lng + dx * 360 / world)
+    };
+  };
+
   /* ---------- Formats de copie des coordonnées (F7) ---------- */
 
   // Une coordonnée en degrés/minutes/secondes : 48°51'30.2"N
@@ -114,7 +130,7 @@ const MultiMapGeo = (() => {
 
   return {
     MAX_LAT, MIN_ZOOM, MAX_ZOOM, clampLat, wrapLng, clampZoom, urlZoom, urlZoomFine, normalizeView, lngDistance,
-    degreesPerPixel, shiftLngByPixels, lngDeltaInPixels,
+    degreesPerPixel, shiftLngByPixels, lngDeltaInPixels, shiftByPixels,
     formatDMS, COPY_FORMATS, bookmarksToGeoJSON, geoJSONToBookmarks
   };
 })();

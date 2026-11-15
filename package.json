@@ -6,7 +6,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "start:gpu": "electron . --mm-gpu",
+    "start:cpu": "electron . --mm-no-gpu",
     "shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1",
     "test": "node --test"
   },

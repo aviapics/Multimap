@@ -622,43 +622,62 @@ function attachWebviewEvents(wv, provider) {
 /* --------------------------------------------------------------------------
    Compensation du décalage propre à un site (urlCenterShiftPx, Yandex)
    -------------------------------------------------------------------------- */
-const urlShiftPx = new Map(); // id -> décalage mesuré (px vers l'est), prioritaire sur la valeur déclarée
+/*
+ * Écart entre la position RAPPORTÉE par une carte (son URL) et ce qui est réellement affiché au
+ * centre du panneau, en pixels écran : visible = rapportée + (x, y) ; x > 0 vers l'est, y > 0 vers
+ * le sud. Cas connus :
+ *  - Yandex : après repli du volet, l'URL indique un point 210 px à l'est du centre → x = −210 ;
+ *  - Bing : MapLibre centre sur son conteneur, qui commence sous la barre de recherche → y ≈ −40.
+ * Mesuré à chaque chargement (guestScript) et, pour Bing, à chaque déplacement (applyViewScript).
+ */
+const reportedOffset = new Map(); // id -> { x, y } mesuré, prioritaire sur la valeur déclarée
 
-function currentUrlShift(provider) {
-  return urlShiftPx.has(provider.id) ? urlShiftPx.get(provider.id) : (provider.urlCenterShiftPx || 0);
+function currentReportedOffset(provider) {
+  if (reportedOffset.has(provider.id)) return reportedOffset.get(provider.id);
+  return { x: provider.urlCenterShiftPx ? -provider.urlCenterShiftPx : 0, y: 0 };
 }
 
-// URL de la vue courante pour ce fournisseur, compensée du décalage que le site appliquera
+function setReportedOffset(provider, x, y, reason) {
+  const next = { x: Math.round(x), y: Math.round(y) };
+  const prev = currentReportedOffset(provider);
+  reportedOffset.set(provider.id, next);
+  if (Math.abs(prev.x - next.x) > 2 || Math.abs(prev.y - next.y) > 2) {
+    logEvent(provider.id, 'OFFSET_CALIBRATION', `Écart centre affiché / position rapportée : x=${next.x} px, y=${next.y} px (${escapeHtml(reason)}).`);
+  }
+}
+
+// URL de la vue courante pour ce fournisseur. Pas de compensation à l'envoi par URL : la carte
+// centre la position demandée sur sa zone de carte ; seul ce qu'elle RAPPORTE est corrigé.
 function providerUrl(provider) {
-  // Pas de compensation à l'envoi : la carte affiche bien au centre la position demandée
-  // (vérifié à l'écran, réticule à l'appui). Seule l'URL qu'elle RAPPORTE est décalée.
   return provider.getUrl(state.lat, state.lng, state.zoom, state.layer);
 }
 
-// Corrige une position RAPPORTÉE par la carte : son URL indique un point situé `shift` px à l'est
-// de ce qui est réellement au centre (Yandex, après repli du volet).
+// Position réellement affichée au centre du panneau, à partir de celle que la carte rapporte
 function correctReportedView(provider, parsed) {
-  const shift = currentUrlShift(provider);
-  if (!shift) return parsed;
-  return { ...parsed, lng: MultiMapGeo.shiftLngByPixels(parsed.lng, -shift, parsed.zoom || state.zoom) };
+  const { x, y } = currentReportedOffset(provider);
+  if (!x && !y) return parsed;
+  return { ...parsed, ...MultiMapGeo.shiftByPixels(parsed, x, y, parsed.zoom || state.zoom) };
 }
 
-// Recalibre le décalage à partir de la mesure du script invité (URL avant / après repli du volet)
-function calibrateUrlShift(provider, info) {
+// Calibrage à partir de ce que renvoie le script invité d'une carte
+function calibrateFromGuest(provider, info) {
+  // Mesure directe de l'écart (Bing : conteneur MapLibre vs panneau)
+  if (Number.isFinite(info.offsetX) && Number.isFinite(info.offsetY)) {
+    setReportedOffset(provider, info.offsetX, info.offsetY, 'mesure de la zone de carte');
+    return;
+  }
+  // Yandex : décalage de l'URL au repli du volet (URL avant / après)
   if (!provider.urlCenterShiftPx) return;
   if (info.clicked === false && info.reason === 'déjà replié') {
-    urlShiftPx.set(provider.id, 0); // volet resté fermé : plus de décalage à compenser
+    setReportedOffset(provider, 0, 0, 'volet déjà replié');
     return;
   }
   if (!info.clicked || !info.before || !info.after) return;
   const before = provider.parseUrl(info.before);
   const after = provider.parseUrl(info.after);
   if (!before || !after) return;
-  const measured = Math.round(MultiMapGeo.lngDeltaInPixels(before.lng, after.lng, before.zoom));
-  if (measured > 50 && measured < 800 && measured !== currentUrlShift(provider)) {
-    urlShiftPx.set(provider.id, measured);
-    logEvent(provider.id, 'SHIFT_CALIBRATION', `Décalage du volet recalibré : ${measured} px (appliqué aux prochaines synchronisations).`);
-  }
+  const measured = MultiMapGeo.lngDeltaInPixels(before.lng, after.lng, before.zoom);
+  if (measured > 50 && measured < 800) setReportedOffset(provider, -measured, 0, 'repli du volet');
 }
 
 function applyGuestCustomizations(wv, provider) {
@@ -670,7 +689,7 @@ function applyGuestCustomizations(wv, provider) {
       if (info && typeof info === 'object') {
         const text = Object.entries(info).map(([k, v]) => `${k}=${escapeHtml(String(v))}`).join(' · ');
         logEvent(provider.id, 'GUEST_SCRIPT', text);
-        calibrateUrlShift(provider, info);
+        calibrateFromGuest(provider, info);
       }
     }).catch(() => {});
   }
@@ -884,8 +903,14 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     if (!script) {
       navigateWebview(wv, targetUrl);
     } else {
-      wv.executeJavaScript(script).then((handled) => {
-        reportFastPath(p, Boolean(handled));
+      wv.executeJavaScript(script).then((result) => {
+        // Le script renvoie true / false, ou { ok, offsetX, offsetY } quand il mesure l'écart entre
+        // le centre de sa zone de carte et celui du panneau (Bing)
+        const handled = result === true || Boolean(result && result.ok);
+        if (handled && result && Number.isFinite(result.offsetX) && Number.isFinite(result.offsetY)) {
+          setReportedOffset(p, result.offsetX, result.offsetY, 'mesure de la zone de carte');
+        }
+        reportFastPath(p, handled);
         if (!handled) navigateWebview(wv, targetUrl);
       }).catch(() => {
         reportFastPath(p, false);

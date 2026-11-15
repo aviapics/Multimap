@@ -154,6 +154,24 @@ const PROVIDERS = [
     badge: 'Bing',
     defaultUrl: 'https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16&style=r',
     fractionalZoom: true, // lvl=16.5 et MapLibre jumpTo
+    // Mesure, à chaque chargement, l'écart entre le centre de la zone de carte (sous la barre de
+    // recherche) et le centre du panneau : sert à corriger la position rapportée par Bing.
+    guestScript: `
+      new Promise((resolve) => {
+        let tries = 0;
+        const timer = setInterval(() => {
+          const ml = window.__mmMap;
+          if (ml && typeof ml.getContainer === 'function') {
+            clearInterval(timer);
+            const c = ml.getContainer().getBoundingClientRect();
+            return resolve({
+              offsetX: Math.round(innerWidth / 2 - (c.left + c.width / 2)),
+              offsetY: Math.round(innerHeight / 2 - (c.top + c.height / 2))
+            });
+          }
+          if (++tries > 25) { clearInterval(timer); resolve({ offset: 'carte introuvable' }); }
+        }, 400);
+      })`,
     consentSelectors: ['#bnp_btn_accept', '#bnp_btn_reject', 'button[id*="bnp_btn"]', '.bnp_btn_accept'],
     getUrl: (lat, lng, zoom, layer) => {
       const z = Geo.urlZoomFine(zoom);
@@ -176,8 +194,19 @@ const PROVIDERS = [
             // Remet la surface de dessin à la taille du panneau (sinon carte tronquée si le panneau
             // a changé de taille sans que MapLibre le voie)
             if (typeof ml.resize === 'function') ml.resize();
-            ml.jumpTo({ center: [${Number(lng)}, ${Number(lat)}], zoom: ${Number(zoom)} - offset });
-            return true;
+            const target = { center: [${Number(lng)}, ${Number(lat)}], zoom: ${Number(zoom)} - offset };
+            // MapLibre centre sur SON conteneur, qui commence sous la barre de recherche de Bing :
+            // on place la cible au centre du PANNEAU (là où est le réticule) grâce à l'option offset.
+            let dx = 0, dy = 0;
+            if (typeof ml.getContainer === 'function' && typeof ml.easeTo === 'function') {
+              const c = ml.getContainer().getBoundingClientRect();
+              dx = Math.round(innerWidth / 2 - (c.left + c.width / 2));
+              dy = Math.round(innerHeight / 2 - (c.top + c.height / 2));
+              ml.easeTo({ ...target, offset: [dx, dy], duration: 0 });
+            } else {
+              ml.jumpTo(target);
+            }
+            return { ok: true, offsetX: dx, offsetY: dy };
           }
           if (!(window.Microsoft && window.Microsoft.Maps)) return false;
           ${findMapObjectSnippet("(o) => !!o && typeof o.setView === 'function' && typeof o.getCenter === 'function'")}
