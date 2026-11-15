@@ -319,3 +319,35 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
     assert.equal(runInFakePage(byId.yandex.applyViewScript(view), { foo: {} }), false);
   });
 });
+
+describe('guestScript (scripts exécutés à chaque chargement)', () => {
+  const vm = require('node:vm');
+
+  // Exécute le script avec un faux document et des timers synchrones contrôlés
+  function runGuestScript(script, button) {
+    const intervals = [];
+    const ctx = vm.createContext({
+      document: { querySelector: (sel) => (sel === '.sidebar-toggle-button' ? button : null) },
+      setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+      clearInterval: (id) => { intervals[id - 1] = null; }
+    });
+    vm.runInContext(script, ctx);
+    for (let i = 0; i < 30; i++) intervals.forEach((fn) => fn && fn());
+  }
+
+  test('Yandex : replie le volet ouvert (bouton loin du bord gauche), une seule fois', () => {
+    let clicks = 0;
+    runGuestScript(byId.yandex.guestScript, { getBoundingClientRect: () => ({ left: 428 }), click: () => clicks++ });
+    assert.equal(clicks, 1);
+  });
+
+  test('Yandex : ne touche pas un volet déjà replié (le bouton le rouvrirait)', () => {
+    let clicks = 0;
+    runGuestScript(byId.yandex.guestScript, { getBoundingClientRect: () => ({ left: 8 }), click: () => clicks++ });
+    assert.equal(clicks, 0);
+  });
+
+  test('Yandex : bouton absent → aucun clic, abandon après la fenêtre d\'essai', () => {
+    assert.doesNotThrow(() => runGuestScript(byId.yandex.guestScript, null));
+  });
+});

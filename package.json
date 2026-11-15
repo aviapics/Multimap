@@ -6,6 +6,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
+    "start:gpu": "electron . --mm-gpu",
     "test": "node --test"
   },
   "keywords": [],

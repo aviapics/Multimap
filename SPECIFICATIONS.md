@@ -1,5 +1,7 @@
 # MultiMap Desktop — Document de Spécifications Fonctionnelles et Techniques
 
+> **Statut : vision initiale / backlog.** Ce document décrit l'ambition de départ et ne correspond pas à l'état actuel du code (fournisseurs : Google, Bing, Apple, Yandex ; JavaScript sans framework ; `<webview>` et non `WebContentsView`). Pour l'état réel, voir le [README](README.md) ; pour l'historique des corrections, [AUDIT.md](AUDIT.md).
+
 ## 1. Présentation du Projet
 
 ### 1.1 Contexte et Objectif

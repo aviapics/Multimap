@@ -17,8 +17,9 @@
 | 15/11/2026 | P2 (détection côté hôte uniquement), B5 (verrou par carte sur valeur attendue), B6 (maître = interaction réelle), Q5 partiel (géoloc preload, clic minimap), couche native Bing/Apple/Yandex | `eb9aaf3` |
 | 15/11/2026 | S2, S3, S4, S5, S6, B7, B8, B9 (coordonnées FR, sélecteurs Yandex), Q5 (IPC fenêtre, F12), Q8 (CSS), P4 (filtre webRequest) | `c7c002c` |
 | 15/11/2026 | F2 (choix des cartes en Duo), P1 étapes 1-2 (sync en fin de geste, applyViewScript par fournisseur, Bing via MapLibre, Apple via MapKit sans rechargement) | `3d30ba4` |
+| 15/11/2026 | Q2 (geo.js), Q3 (logique fournisseur dans providers.js : consentement, CSS, purge stockage ; couche globale via synchronizeViews), P3 (option start:gpu), D1 (README, statut de la spec), volet Yandex replié automatiquement | à venir |
 
-Prochaines étapes : valider les chemins directs Apple/Yandex (P1), Q2/Q3, P3, D1.
+Prochaines étapes : Yandex sans rechargement et sans volet latéral, verdict GPU (P3), F1/F5–F10.
 
 ---
 

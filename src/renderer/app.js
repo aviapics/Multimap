@@ -134,8 +134,7 @@ function markPending(providerId) {
 function matchesExpectedView(parsed, expected) {
   const zoom = Math.min(parsed.zoom || expected.zoom, expected.zoom);
   const coordTol = Math.max(0.0002, 360 / Math.pow(2, zoom + 6));
-  let lngDiff = Math.abs(parsed.lng - expected.lng);
-  if (lngDiff > 180) lngDiff = 360 - lngDiff;
+  const lngDiff = MultiMapGeo.lngDistance(parsed.lng, expected.lng);
   return Math.abs(parsed.lat - expected.lat) <= coordTol
     && lngDiff <= coordTol
     && (!parsed.zoom || Math.abs(parsed.zoom - expected.zoom) <= 0.6);
@@ -484,9 +483,38 @@ function attachWebviewEvents(wv, provider) {
     onGuestUrl(provider, event.url);
   });
 
+  // À chaque chargement de page : CSS, script et bannières de consentement propres au fournisseur
+  wv.addEventListener('dom-ready', () => applyGuestCustomizations(wv, provider));
+
   wv.addEventListener('did-finish-load', () => {
     logEvent(provider.id, 'LOAD_COMPLETE', `Service <strong>${provider.name}</strong> chargé et opérationnel.`);
   });
+}
+
+function applyGuestCustomizations(wv, provider) {
+  if (provider.guestCss) {
+    wv.insertCSS(provider.guestCss).catch(() => {});
+  }
+  if (provider.guestScript) {
+    wv.executeJavaScript(provider.guestScript).catch(() => {});
+  }
+  if (Array.isArray(provider.consentSelectors) && provider.consentSelectors.length > 0) {
+    // Clique le premier bouton trouvé, toutes les 400 ms pendant 6 s au plus
+    wv.executeJavaScript(`
+      (function() {
+        const selectors = ${JSON.stringify(provider.consentSelectors)};
+        let tries = 0;
+        const timer = setInterval(() => {
+          if (++tries > 15) return clearInterval(timer);
+          for (const sel of selectors) {
+            try {
+              const btn = document.querySelector(sel);
+              if (btn && typeof btn.click === 'function') { btn.click(); clearInterval(timer); return; }
+            } catch (e) {}
+          }
+        }, 400);
+      })()`).catch(() => {});
+  }
 }
 
 /**
@@ -590,8 +618,7 @@ function handleUrlChange(sourceProvider, newUrl) {
 
   // Calculer l'écart avec les coordonnées courantes
   const latDiff = Math.abs(state.lat - parsed.lat);
-  let lngDiff = Math.abs(state.lng - parsed.lng);
-  if (lngDiff > 180) lngDiff = 360 - lngDiff; // Franchissement du méridien 180°
+  const lngDiff = MultiMapGeo.lngDistance(state.lng, parsed.lng); // franchissement du méridien 180° compris
   const zoomDiff = parsed.zoom ? Math.abs(state.zoom - parsed.zoom) : 0;
 
   // Seuil adaptatif selon le niveau de zoom : à zoom élevé (16), ~0.00005° (~5m).
@@ -607,13 +634,7 @@ function handleUrlChange(sourceProvider, newUrl) {
 
   if (moved || layerChanged) {
     if (moved) {
-      const clampedLat = Math.max(-85.0511, Math.min(85.0511, parsed.lat));
-      const clampedLng = ((parsed.lng + 180) % 360 + 360) % 360 - 180;
-      const clampedZoom = Math.max(2, Math.min(20, parsed.zoom || state.zoom));
-
-      state.lat = clampedLat;
-      state.lng = clampedLng;
-      state.zoom = Math.round(clampedZoom * 10) / 10;
+      Object.assign(state, MultiMapGeo.normalizeView(parsed, state.zoom));
 
       logEvent(sourceProvider.id, 'MOUVEMENT', `Déplacement vers <span class="highlight">[${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}]</span> (Zoom ${state.zoom}) | Couche: <span class="badge-param">${parsed.layer || state.layer}</span>`);
     }
@@ -634,9 +655,10 @@ function handleUrlChange(sourceProvider, newUrl) {
  * Propage la position courante vers toutes les autres vues visibles.
  * Si onlyIds est fourni, ne cible que ces panneaux (resync au changement de disposition,
  * suivi en direct). options.live : sync intermédiaire pendant un geste (ni log ni toast).
+ * options.force : appliquer même si la sync est en pause (bouton de couche global).
  */
 function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {}) {
-  if (!state.isSyncActive) return;
+  if (!state.isSyncActive && !options.force) return;
 
   const targetProviders = PROVIDERS.filter((p) =>
     p.id !== sourceProviderId // Ne pas ré-impacter la carte source
@@ -662,9 +684,9 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     // Un changement de couche passe toujours par l'URL (les API in-page ne gèrent que centre/zoom, B4)
     const layerChanged = !previousView || previousView.layer !== state.layer;
 
-    // Google mémorise le mode satellite dans son stockage : le preload le purge avant un retour en Plan
-    // (les messages IPC sont traités dans l'ordre, donc avant la navigation ci-dessous).
-    if (p.id === 'google' && layerChanged) {
+    // Site qui mémorise la couche dans son stockage (Google) : le preload le purge avant un retour
+    // en Plan (les messages IPC sont traités dans l'ordre, donc avant la navigation ci-dessous).
+    if (p.resetStorageOnLayerChange && layerChanged) {
       try { wv.send('set-layer', state.layer); } catch (e) {}
     }
 
@@ -722,31 +744,10 @@ function setGlobalLayer(newLayer, triggerSync = true) {
   logEvent('sync', 'LAYER_SWITCH', `Bascule globale vers le mode <span class="highlight">${newLayer === 'satellite' ? 'IMAGERIE SATELLITE' : 'PLAN VECTORIEL'}</span>`);
 
   if (triggerSync) {
-    PROVIDERS.forEach((p) => {
-      const wv = webviews.get(p.id);
-      if (!wv) return;
-      const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
-      lastAppliedView.set(p.id, snapshotView());
-      markPending(p.id);
-
-      if (p.id === 'google') {
-        // Le preload purge le stockage Google (mémorisation du mode satellite), puis rechargement complet
-        try {
-          wv.send('set-layer', newLayer);
-        } catch (e) {}
-
-        setTimeout(() => {
-          if (wv.loadURL) {
-            wv.loadURL(targetUrl).catch(() => {});
-          } else {
-            wv.src = targetUrl;
-          }
-        }, 120);
-      } else {
-        navigateWebview(wv, targetUrl);
-      }
-    });
-
+    // Même chemin qu'une sync de position : synchronizeViews voit que la couche diffère de la
+    // dernière vue appliquée et passe par l'URL. Les panneaux masqués seront mis à jour quand ils
+    // redeviendront visibles (B3).
+    synchronizeViews(null, null, { force: true });
     showToast(`Mode ${newLayer === 'satellite' ? 'Imagerie Satellite' : 'Plan Vectoriel'} activé`);
   }
 }
@@ -949,9 +950,7 @@ function renderSearchResults(results) {
 }
 
 function jumpToCoordinates(lat, lng, zoom = 16) {
-  state.lat = Math.max(-85.0511, Math.min(85.0511, lat));
-  state.lng = ((lng + 180) % 360 + 360) % 360 - 180;
-  state.zoom = Math.max(2, Math.min(20, zoom));
+  Object.assign(state, MultiMapGeo.normalizeView({ lat, lng, zoom }));
   state.lastInteractedProvider = null; // Réinitialise la carte maîtresse lors d'un saut global
   updateCoordsUI();
   synchronizeViews(null);

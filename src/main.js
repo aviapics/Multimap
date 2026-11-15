@@ -17,9 +17,14 @@ if (!gotTheLock) {
   app.quit();
 }
 
-// Accélération matérielle coupée : contournement d'un bug graphique historique (raison non documentée).
-// À retester sans cette ligne (voir AUDIT.md, P3).
-app.disableHardwareAcceleration();
+// Accélération matérielle coupée par défaut : contournement d'un bug graphique historique dont la
+// cause n'a pas été documentée. Les 4 cartes WebGL sont alors rendues par le CPU (SwiftShader).
+// P3 : « npm run start:gpu » (argument --mm-gpu) lance l'app AVEC le GPU pour comparer.
+// Si l'affichage est correct en GPU, on pourra inverser le défaut.
+const USE_GPU = process.argv.includes('--mm-gpu');
+if (!USE_GPU) {
+  app.disableHardwareAcceleration();
+}
 
 // NB : ne jamais réactiver 'ignore-certificate-errors' (désactive toute vérification TLS, y compris
 // pour la session Google persistante). Traiter un éventuel cas précis via app.on('certificate-error').

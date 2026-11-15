@@ -2,7 +2,8 @@
  * MultiMap Desktop — Guest WebView Preload Script
  * Ce script est injecté dans chaque instance cartographique (Google, Bing, Apple, Yandex).
  * Il signale les interactions utilisateur à l'hôte (désignation de la carte maître), applique les navigations
- * demandées par l'hôte et supprime automatiquement les bannières de cookies (RGPD).
+ * demandées par l'hôte. La logique propre à chaque site est dans providers.js, sauf ce qui doit
+ * s'exécuter avant les scripts de la page (capture MapLibre de Bing).
  */
 
 const { ipcRenderer } = require('electron');
@@ -86,96 +87,8 @@ window.addEventListener('keydown', (e) => {
   if (/^(Arrow|Page)|^[+=-]$/.test(e.key)) signalUserInteraction('key');
 }, { capture: true, passive: true });
 
-/* ==========================================================================
-   AUTO-ACCEPTATION / FERMETURE DES BANNIÈRES COOKIES & RGPD
-   ========================================================================== */
-function autoDismissConsentBanners() {
-  const googleConsentButtons = [
-    'button[aria-label="Tout accepter"]',
-    'button[aria-label="Accept all"]',
-    'form[action*="consent.google"] button',
-    'button[jsname="b3VHJd"]'
-  ];
-
-  const bingConsentButtons = [
-    '#bnp_btn_accept',
-    '#bnp_btn_reject',
-    'button[id*="bnp_btn"]',
-    '.bnp_btn_accept'
-  ];
-
-  const yandexConsentButtons = [
-    'button[data-testid="gdpr-close"]',
-    '.cookie-banner__button',
-    '.gdpr-popup__button'
-    // Pas de sélecteurs génériques du type button[class*="cookie"] : ils pouvaient cliquer
-    // n'importe quel bouton de la page.
-  ];
-
-  const allSelectors = [...googleConsentButtons, ...bingConsentButtons, ...yandexConsentButtons];
-
-  for (const selector of allSelectors) {
-    try {
-      const btn = document.querySelector(selector);
-      if (btn && typeof btn.click === 'function') {
-        btn.click();
-        break;
-      }
-    } catch (e) {}
-  }
-}
-
-const consentInterval = setInterval(autoDismissConsentBanners, 400);
-setTimeout(() => clearInterval(consentInterval), 6000);
-
-/* ==========================================================================
-   NEUTRALISATION DU PANNEAU LATÉRAL YANDEX MAPS (CSS PUR NON INTRUSIF)
-   ========================================================================== */
-if (window.location.hostname.includes('yandex')) {
-  function injectYandexSidebarStyle() {
-    if (document.getElementById('multimap-yandex-style')) return;
-    try {
-      const style = document.createElement('style');
-      style.id = 'multimap-yandex-style';
-      style.textContent = `
-        /* Masquer complètement le grand volet blanc de découverte pour dégager la carte */
-        .home-panel-content-view,
-        [class*="home-panel"],
-        .sidebar-view__panel,
-        .sidebar-panel-view,
-        [class*="sidebar-view__panel"] {
-          display: none !important;
-          visibility: hidden !important;
-          opacity: 0 !important;
-          pointer-events: none !important;
-          height: 0 !important;
-          max-height: 0 !important;
-          overflow: hidden !important;
-        }
-
-        /* Permettre aux clics et glissements de traverser le conteneur vide vers la carte */
-        .sidebar-view {
-          background: transparent !important;
-          box-shadow: none !important;
-          pointer-events: none !important;
-          width: 0 !important;
-          max-width: 0 !important;
-        }
-
-        /* Conserver les contrôles supérieurs opérationnels */
-        .sidebar-view > * {
-          pointer-events: auto !important;
-        }
-      `;
-      (document.head || document.documentElement).appendChild(style);
-    } catch (e) {}
-  }
-
-  injectYandexSidebarStyle();
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', injectYandexSidebarStyle);
-  }
-}
+/* Bannières de consentement et CSS propre à un site : appliquées par l'hôte à chaque chargement
+   (consentSelectors / guestCss dans providers.js). */
 
 /* ==========================================================================
    BASCULE DE COUCHE NATIVE

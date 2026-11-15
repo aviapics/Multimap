@@ -7,6 +7,19 @@
  * l'URL ne porte pas le paramètre de couche (la couche renvoyée n'est alors qu'une valeur par défaut).
  */
 
+// Normalisation commune (geo.js) : global MultiMapGeo dans l'interface, require() sous Node (tests)
+const Geo = (typeof module !== 'undefined' && typeof require === 'function') ? require('./geo.js') : MultiMapGeo;
+
+/*
+ * Propriétés optionnelles propres à chaque fournisseur (Q3 : app.js et le preload restent génériques) :
+ *  - consentSelectors : boutons de bannière cookies/RGPD à cliquer après chargement (sélecteurs précis
+ *    uniquement : un sélecteur générique peut cliquer n'importe quel bouton de la page)
+ *  - guestCss : CSS injectée dans la page de la carte (webview.insertCSS) à chaque chargement
+ *  - guestScript : script exécuté dans la page à chaque chargement (ex. replier un volet)
+ *  - resetStorageOnLayerChange : purger le stockage du site avant un changement de couche
+ *    (Google mémorise le mode satellite et le restaure sinon)
+ */
+
 /*
  * applyViewScript(view) (optionnel) : renvoie un script exécuté dans la page de la carte
  * (webview.executeJavaScript) pour la déplacer SANS rechargement. Le script renvoie true en cas
@@ -38,8 +51,15 @@ const PROVIDERS = [
     color: '#4285F4',
     badge: 'Google',
     defaultUrl: 'https://www.google.com/maps/@48.8584,2.2945,16z?entry=ttu',
+    resetStorageOnLayerChange: true,
+    consentSelectors: [
+      'button[aria-label="Tout accepter"]',
+      'button[aria-label="Accept all"]',
+      'form[action*="consent.google"] button',
+      'button[jsname="b3VHJd"]'
+    ],
     getUrl: (lat, lng, zoom, layer) => {
-      const z = Math.round(zoom);
+      const z = Geo.urlZoom(zoom);
       if (layer === 'satellite') {
         // Force explicitement l'imagerie satellite orthophoto 2D
         return `https://www.google.com/maps/@${lat.toFixed(6)},${lng.toFixed(6)},${z}z/data=!3m2!1e3!4b1?entry=ttu`;
@@ -83,7 +103,7 @@ const PROVIDERS = [
                 // Constante calibrée avec précision pour la caméra Google Maps (850m = zoom 16.0 à 48.85°)
                 const C = 84670000;
                 zoom = Math.log2((C * cosLat) / alt);
-                zoom = Math.max(2, Math.min(20, Math.round(zoom * 10) / 10));
+                zoom = Geo.clampZoom(zoom);
               }
             } else {
               // 3. Simple nombre de zoom sans suffixe
@@ -98,14 +118,8 @@ const PROVIDERS = [
           }
         }
 
-        const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat));
-        const clampedLng = ((lng + 180) % 360 + 360) % 360 - 180;
-        const clampedZoom = Math.max(2, Math.min(20, Math.round(zoom * 10) / 10));
-
         return {
-          lat: clampedLat,
-          lng: clampedLng,
-          zoom: clampedZoom,
+          ...Geo.normalizeView({ lat, lng, zoom }),
           layer: isSat ? 'satellite' : 'map',
           layerExplicit: true
         };
@@ -117,9 +131,7 @@ const PROVIDERS = [
         const rawLat = parseFloat(dMatch[1]);
         const rawLng = parseFloat(dMatch[2]);
         return {
-          lat: Math.max(-85.0511, Math.min(85.0511, rawLat)),
-          lng: ((rawLng + 180) % 360 + 360) % 360 - 180,
-          zoom: 16,
+          ...Geo.normalizeView({ lat: rawLat, lng: rawLng, zoom: 16 }),
           layer: isSat ? 'satellite' : 'map',
           layerExplicit: true
         };
@@ -135,8 +147,9 @@ const PROVIDERS = [
     color: '#008272',
     badge: 'Bing',
     defaultUrl: 'https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16&style=r',
+    consentSelectors: ['#bnp_btn_accept', '#bnp_btn_reject', 'button[id*="bnp_btn"]', '.bnp_btn_accept'],
     getUrl: (lat, lng, zoom, layer) => {
-      const z = Math.max(2, Math.min(20, Math.round(zoom)));
+      const z = Geo.urlZoom(zoom);
       const style = layer === 'satellite' ? 'h' : 'r'; // h = aerial hybrid, r = road
       return `https://www.bing.com/maps?cp=${lat.toFixed(6)}~${lng.toFixed(6)}&lvl=${z}&style=${style}`;
     },
@@ -174,9 +187,7 @@ const PROVIDERS = [
       const rawLng = parseFloat(cpMatch[2]);
       const rawZoom = lvlMatch ? parseFloat(lvlMatch[1]) : 16;
       return {
-        lat: Math.max(-85.0511, Math.min(85.0511, rawLat)),
-        lng: ((rawLng + 180) % 360 + 360) % 360 - 180,
-        zoom: Math.max(2, Math.min(20, Math.round(rawZoom * 10) / 10)),
+        ...Geo.normalizeView({ lat: rawLat, lng: rawLng, zoom: rawZoom }),
         layer: styleMatch && (styleMatch[1] === 'a' || styleMatch[1] === 'h' || styleMatch[1] === 'b') ? 'satellite' : 'map',
         layerExplicit: Boolean(styleMatch)
       };
@@ -190,7 +201,7 @@ const PROVIDERS = [
     badge: 'Apple',
     defaultUrl: 'https://maps.apple.com/?ll=48.858400,2.294500&z=16&t=m',
     getUrl: (lat, lng, zoom, layer) => {
-      const z = Math.max(2, Math.min(20, Math.round(zoom)));
+      const z = Geo.urlZoom(zoom);
       const t = layer === 'satellite' ? 'k' : 'm';
       return `https://maps.apple.com/?ll=${lat.toFixed(6)},${lng.toFixed(6)}&z=${z}&t=${t}`;
     },
@@ -236,9 +247,7 @@ const PROVIDERS = [
       const zMatch = decodedUrl.match(/[?&]z=(\d+(?:\.\d+)?)/);
       const tMatch = decodedUrl.match(/[?&]t=([kmh])/);
       return {
-        lat: Math.max(-85.0511, Math.min(85.0511, lat)),
-        lng: ((lng + 180) % 360 + 360) % 360 - 180,
-        zoom: zMatch ? parseFloat(zMatch[1]) : 16,
+        ...Geo.normalizeView({ lat, lng, zoom: zMatch ? parseFloat(zMatch[1]) : 16 }),
         layer: tMatch && (tMatch[1] === 'k' || tMatch[1] === 'h') ? 'satellite' : 'map',
         layerExplicit: Boolean(tMatch)
       };
@@ -251,8 +260,24 @@ const PROVIDERS = [
     color: '#FC3F1D',
     badge: 'Yandex',
     defaultUrl: 'https://yandex.com/maps/?ll=2.294500%2C48.858400&z=16&l=map',
+    consentSelectors: ['button[data-testid="gdpr-close"]', '.cookie-banner__button', '.gdpr-popup__button'],
+    // Replie le volet latéral gauche (recherche) en cliquant sa flèche « ◂ » : un simple masquage CSS
+    // laissait la place réservée (~420 px) et décalait le centre de la carte. Le bouton BASCULE le
+    // volet : on ne clique que s'il est loin du bord gauche (volet ouvert). Yandex ne mémorise pas
+    // ce choix : rejoué à chaque chargement, pendant 10 s au plus.
+    guestScript: `
+      (function() {
+        let tries = 0;
+        const timer = setInterval(() => {
+          if (++tries > 25) return clearInterval(timer);
+          const btn = document.querySelector('.sidebar-toggle-button');
+          if (!btn) return;
+          if (btn.getBoundingClientRect().left > 150) btn.click();
+          clearInterval(timer);
+        }, 400);
+      })()`,
     getUrl: (lat, lng, zoom, layer) => {
-      const z = Math.max(2, Math.min(20, Math.round(zoom)));
+      const z = Geo.urlZoom(zoom);
       const l = layer === 'satellite' ? 'sat%2Cskl' : 'map';
       return `https://yandex.com/maps/?ll=${lng.toFixed(6)}%2C${lat.toFixed(6)}&z=${z}&l=${l}`;
     },
@@ -280,9 +305,7 @@ const PROVIDERS = [
       const lMatch = decodedUrl.match(/[?&]l=([a-z,]+)/);
       const isSat = Boolean(lMatch && lMatch[1].split(',').includes('sat'));
       return {
-        lat: Math.max(-85.0511, Math.min(85.0511, rawLat)),
-        lng: ((rawLng + 180) % 360 + 360) % 360 - 180,
-        zoom: zMatch ? parseFloat(zMatch[1]) : 16,
+        ...Geo.normalizeView({ lat: rawLat, lng: rawLng, zoom: zMatch ? parseFloat(zMatch[1]) : 16 }),
         layer: isSat ? 'satellite' : 'map',
         layerExplicit: Boolean(lMatch)
       };
