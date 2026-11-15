@@ -5,6 +5,13 @@
  * et le journal des événements en temps réel (Event Log).
  */
 
+// Cartes affichées dans chaque emplacement, mémorisées entre les sessions (F2, F4).
+// Déclaré AVANT `state`, qui l'utilise dès son initialisation (via loadPaneSlots).
+const SLOT_LAYOUTS = {
+  duo: { key: 'multimap_duo_panes', count: 2, fallback: ['google', 'bing'] },
+  grid: { key: 'multimap_grid_panes', count: 4, fallback: ['google', 'bing', 'apple', 'yandex'] }
+};
+
 // État Global de l'Application
 const state = {
   lat: 48.8584,
@@ -16,7 +23,10 @@ const state = {
   activeTabId: 'google',
   lastInteractedProvider: null,
   crosshairVisible: false,
-  duoPanes: loadDuoPanes(), // cartes affichées dans les modes Duo (F2), dans l'ordre des emplacements
+  mirrorCursor: false, // F8
+  duoPanes: loadPaneSlots('duo'),   // cartes des modes Duo (F2), dans l'ordre des emplacements
+  gridPanes: loadPaneSlots('grid'), // cartes de la grille 2×2 (F4 : 5 fournisseurs pour 4 places)
+  lockedPanes: new Set(), // cartes temporairement sorties de la synchronisation (F3)
   logs: [],
   logFilter: 'all',
   autoScrollLogs: true,
@@ -36,6 +46,7 @@ const elements = {
   btnToggleSync: document.getElementById('btnToggleSync'),
   syncStatusText: document.getElementById('syncStatusText'),
   btnToggleCrosshair: document.getElementById('btnToggleCrosshair'),
+  btnToggleMirror: document.getElementById('btnToggleMirror'),
   globalSearchInput: document.getElementById('globalSearchInput'),
   searchResultsDropdown: document.getElementById('searchResultsDropdown'),
   searchSpinner: document.getElementById('searchSpinner'),
@@ -45,6 +56,10 @@ const elements = {
   btnAddBookmark: document.getElementById('btnAddBookmark'),
   bookmarkAddForm: document.getElementById('bookmarkAddForm'),
   bookmarkNameInput: document.getElementById('bookmarkNameInput'),
+  btnExportBookmarks: document.getElementById('btnExportBookmarks'),
+  btnImportBookmarks: document.getElementById('btnImportBookmarks'),
+  bookmarksFileInput: document.getElementById('bookmarksFileInput'),
+  coordsMenu: document.getElementById('coordsMenu'),
   btnReloadAll: document.getElementById('btnReloadAll'),
   btnToggleLogs: document.getElementById('btnToggleLogs'),
   logsDrawer: document.getElementById('logsDrawer'),
@@ -61,36 +76,126 @@ const elements = {
 };
 
 /* --------------------------------------------------------------------------
+   Curseur miroir (F8)
+   Toutes les cartes synchronisées partagent centre, zoom et projection (Web Mercator) :
+   un point à (dx, dy) pixels du centre de la carte survolée est à (dx, dy) pixels du centre
+   de chacune des autres. Masqué pendant un glisser (les autres cartes ne suivent qu'en fin
+   de geste) et sur les cartes désynchronisées (F3).
+   -------------------------------------------------------------------------- */
+let mirrorFrame = null;
+function showMirrorCursor(sourceId, dx, dy) {
+  if (!state.mirrorCursor || !state.isSyncActive || state.lockedPanes.has(sourceId) || gestureActive.get(sourceId)) {
+    hideMirrorCursors();
+    return;
+  }
+  if (mirrorFrame) cancelAnimationFrame(mirrorFrame);
+  mirrorFrame = requestAnimationFrame(() => {
+    mirrorFrame = null;
+    PROVIDERS.forEach((p) => {
+      const pane = document.getElementById(`pane-${p.id}`);
+      const dot = pane && pane.querySelector('.mirror-cursor');
+      if (!dot) return;
+      const wrapper = dot.parentElement;
+      const x = wrapper.clientWidth / 2 + dx;
+      const y = wrapper.clientHeight / 2 + dy;
+      const visible = p.id !== sourceId && isPaneVisible(p.id) && !state.lockedPanes.has(p.id)
+        && x >= 0 && y >= 0 && x <= wrapper.clientWidth && y <= wrapper.clientHeight;
+      dot.classList.toggle('hidden', !visible);
+      if (visible) {
+        dot.style.left = `${x}px`;
+        dot.style.top = `${y}px`;
+      }
+    });
+  });
+}
+
+function hideMirrorCursors() {
+  if (mirrorFrame) {
+    cancelAnimationFrame(mirrorFrame);
+    mirrorFrame = null;
+  }
+  document.querySelectorAll('.mirror-cursor').forEach((dot) => dot.classList.add('hidden'));
+}
+
+function setMirrorCursor(enabled) {
+  state.mirrorCursor = enabled;
+  elements.btnToggleMirror.classList.toggle('active', enabled);
+  if (!enabled) hideMirrorCursors();
+}
+
+/* --------------------------------------------------------------------------
+   Verrou de synchronisation par panneau (F3)
+   Une carte verrouillée ne pilote plus les autres et ne les suit plus (position et couche).
+   Au déverrouillage, elle est recalée sur la vue courante.
+   -------------------------------------------------------------------------- */
+function togglePaneLock(providerId) {
+  const provider = PROVIDERS.find((p) => p.id === providerId);
+  const locked = !state.lockedPanes.has(providerId);
+  if (locked) {
+    state.lockedPanes.add(providerId);
+    pendingSync.delete(providerId);
+  } else {
+    state.lockedPanes.delete(providerId);
+  }
+
+  const pane = document.getElementById(`pane-${providerId}`);
+  if (pane) {
+    pane.classList.toggle('pane-locked', locked);
+    const btn = pane.querySelector('.btn-pane-lock');
+    btn.textContent = locked ? '🔒' : '🔓';
+    btn.title = locked ? 'Resynchroniser cette carte' : 'Désynchroniser temporairement cette carte';
+  }
+
+  logEvent(providerId, locked ? 'PANE_LOCK' : 'PANE_UNLOCK', locked
+    ? `<strong>${provider.name}</strong> désynchronisée : elle ne suit plus et ne pilote plus les autres cartes.`
+    : `<strong>${provider.name}</strong> resynchronisée.`);
+  showToast(locked ? `${provider.name} désynchronisée` : `${provider.name} resynchronisée`);
+
+  if (!locked && viewDiffersFromState(lastAppliedView.get(providerId))) {
+    synchronizeViews(null, [providerId]);
+  }
+}
+
+/* --------------------------------------------------------------------------
    Choix des cartes en mode Duo (F2), mémorisé entre les sessions
    -------------------------------------------------------------------------- */
-function loadDuoPanes() {
-  const fallback = ['google', 'bing'];
+function loadPaneSlots(kind) {
+  const { key, count, fallback } = SLOT_LAYOUTS[kind];
   try {
-    const saved = JSON.parse(localStorage.getItem('multimap_duo_panes'));
+    const saved = JSON.parse(localStorage.getItem(key));
     const ids = PROVIDERS.map((p) => p.id);
-    if (Array.isArray(saved) && saved.length === 2 && saved[0] !== saved[1] && saved.every((id) => ids.includes(id))) {
+    if (Array.isArray(saved) && saved.length === count && new Set(saved).size === count && saved.every((id) => ids.includes(id))) {
       return saved;
     }
   } catch (e) {}
-  return fallback;
+  return fallback.slice();
 }
 
-function saveDuoPanes() {
+function savePaneSlots(kind) {
   try {
-    localStorage.setItem('multimap_duo_panes', JSON.stringify(state.duoPanes));
+    localStorage.setItem(SLOT_LAYOUTS[kind].key, JSON.stringify(kind === 'duo' ? state.duoPanes : state.gridPanes));
   } catch (e) {}
 }
 
-// Affiche la carte newId à l'emplacement Duo occupé jusqu'ici par currentId (échange si déjà affichée)
-function assignDuoSlot(currentId, newId) {
-  if (currentId === newId) return;
-  const slot = state.duoPanes.indexOf(currentId);
+// Emplacements de la disposition courante (null en vue Onglets)
+function currentSlotKind() {
+  if (state.currentLayout === 'split-v' || state.currentLayout === 'split-h') return 'duo';
+  if (state.currentLayout === 'grid-4') return 'grid';
+  return null;
+}
+
+// Affiche la carte newId à l'emplacement occupé jusqu'ici par currentId (échange si déjà affichée)
+function assignPaneSlot(currentId, newId) {
+  const kind = currentSlotKind();
+  if (!kind || currentId === newId) return;
+  const slots = kind === 'duo' ? state.duoPanes : state.gridPanes;
+  const slot = slots.indexOf(currentId);
   if (slot < 0) return;
-  const otherSlot = state.duoPanes.indexOf(newId);
-  if (otherSlot >= 0) state.duoPanes[otherSlot] = currentId;
-  state.duoPanes[slot] = newId;
-  saveDuoPanes();
-  logEvent('system', 'DUO_SELECT', `Mode Duo : <strong>${state.duoPanes.join(' + ')}</strong>`);
+  const otherSlot = slots.indexOf(newId);
+  if (otherSlot >= 0) slots[otherSlot] = currentId;
+  slots[slot] = newId;
+  savePaneSlots(kind);
+  logEvent('system', 'PANE_SELECT', `${kind === 'duo' ? 'Mode Duo' : 'Grille'} : <strong>${slots.join(' + ')}</strong>`);
   updatePanesVisibility();
 }
 
@@ -123,9 +228,10 @@ function viewDiffersFromState(view) {
 const PENDING_TIMEOUT_MS = 4000;
 const pendingSync = new Map(); // id -> { view, until }
 
-function markPending(providerId) {
+// sentZoom : zoom réellement envoyé à cette carte (entier ou décimal selon le fournisseur, F9)
+function markPending(providerId, sentZoom) {
   const view = snapshotView();
-  view.zoom = Math.round(view.zoom); // getUrl arrondit le zoom : c'est ce que la carte affichera
+  view.zoom = Number.isFinite(sentZoom) ? sentZoom : Math.round(view.zoom);
   pendingSync.set(providerId, { view, until: Date.now() + PENDING_TIMEOUT_MS });
 }
 
@@ -163,12 +269,18 @@ function isPaneVisible(providerId) {
 }
 
 function init() {
+  loadSession(); // F1 : avant buildPanes, pour que les cartes s'ouvrent sur la dernière position
   loadBookmarks();
   buildTabs();
   buildPanes();
   setupEventListeners();
+  applyRestoredStateToUI();
   updateCoordsUI();
   updateLayoutUI();
+
+  // F1 : sauvegarde de la session (toutes les 2 s si elle a changé, et à la fermeture)
+  setInterval(saveSession, 2000);
+  window.addEventListener('beforeunload', saveSession);
 
   // Fin de la période de stabilisation initiale après 2,5s
   setTimeout(() => {
@@ -395,6 +507,7 @@ function buildPanes() {
         </select>
       </div>
       <div class="pane-actions">
+        <button class="pane-btn btn-pane-lock" title="Désynchroniser temporairement cette carte">🔓</button>
         <button class="pane-btn btn-pane-reload" title="Recharger cette carte">🔄</button>
         <button class="pane-btn btn-pane-external" title="Ouvrir dans le navigateur externe">↗</button>
       </div>
@@ -410,7 +523,7 @@ function buildPanes() {
     wv.setAttribute('partition', 'persist:multimap');
 
     // URL initiale générée
-    const initialUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+    const initialUrl = providerUrl(p);
     wv.src = initialUrl;
     lastAppliedView.set(p.id, snapshotView());
 
@@ -424,6 +537,11 @@ function buildPanes() {
 
     webviewWrapper.appendChild(wv);
     webviewWrapper.appendChild(crosshair);
+
+    // Point du curseur miroir (F8), positionné par showMirrorCursor
+    const mirror = document.createElement('div');
+    mirror.className = 'mirror-cursor hidden';
+    webviewWrapper.appendChild(mirror);
     pane.appendChild(toolbar);
     pane.appendChild(webviewWrapper);
     elements.viewsContainer.appendChild(pane);
@@ -440,8 +558,11 @@ function buildPanes() {
     providerSelect.addEventListener('change', () => {
       const newId = providerSelect.value;
       providerSelect.value = p.id;
-      assignDuoSlot(p.id, newId);
+      assignPaneSlot(p.id, newId);
     });
+
+    // F3 : verrou de synchronisation propre à ce panneau
+    toolbar.querySelector('.btn-pane-lock').addEventListener('click', () => togglePaneLock(p.id));
 
     // Boutons de toolbar du pane
     toolbar.querySelector('.btn-pane-reload').addEventListener('click', () => {
@@ -471,6 +592,13 @@ function attachWebviewEvents(wv, provider) {
       pendingSync.delete(provider.id);
       onGesturePhase(provider.id, event.args[0]);
     }
+    if (event.channel === 'pointer-pos') {
+      const [x, y, w, h] = event.args;
+      showMirrorCursor(provider.id, x - w / 2, y - h / 2);
+    }
+    if (event.channel === 'pointer-leave') {
+      hideMirrorCursors();
+    }
   });
 
   // 2. Navigations internes (pushState / replaceState / hash) et navigations complètes.
@@ -491,12 +619,60 @@ function attachWebviewEvents(wv, provider) {
   });
 }
 
+/* --------------------------------------------------------------------------
+   Compensation du décalage propre à un site (urlCenterShiftPx, Yandex)
+   -------------------------------------------------------------------------- */
+const urlShiftPx = new Map(); // id -> décalage mesuré (px vers l'est), prioritaire sur la valeur déclarée
+
+function currentUrlShift(provider) {
+  return urlShiftPx.has(provider.id) ? urlShiftPx.get(provider.id) : (provider.urlCenterShiftPx || 0);
+}
+
+// URL de la vue courante pour ce fournisseur, compensée du décalage que le site appliquera
+function providerUrl(provider) {
+  // Pas de compensation à l'envoi : la carte affiche bien au centre la position demandée
+  // (vérifié à l'écran, réticule à l'appui). Seule l'URL qu'elle RAPPORTE est décalée.
+  return provider.getUrl(state.lat, state.lng, state.zoom, state.layer);
+}
+
+// Corrige une position RAPPORTÉE par la carte : son URL indique un point situé `shift` px à l'est
+// de ce qui est réellement au centre (Yandex, après repli du volet).
+function correctReportedView(provider, parsed) {
+  const shift = currentUrlShift(provider);
+  if (!shift) return parsed;
+  return { ...parsed, lng: MultiMapGeo.shiftLngByPixels(parsed.lng, -shift, parsed.zoom || state.zoom) };
+}
+
+// Recalibre le décalage à partir de la mesure du script invité (URL avant / après repli du volet)
+function calibrateUrlShift(provider, info) {
+  if (!provider.urlCenterShiftPx) return;
+  if (info.clicked === false && info.reason === 'déjà replié') {
+    urlShiftPx.set(provider.id, 0); // volet resté fermé : plus de décalage à compenser
+    return;
+  }
+  if (!info.clicked || !info.before || !info.after) return;
+  const before = provider.parseUrl(info.before);
+  const after = provider.parseUrl(info.after);
+  if (!before || !after) return;
+  const measured = Math.round(MultiMapGeo.lngDeltaInPixels(before.lng, after.lng, before.zoom));
+  if (measured > 50 && measured < 800 && measured !== currentUrlShift(provider)) {
+    urlShiftPx.set(provider.id, measured);
+    logEvent(provider.id, 'SHIFT_CALIBRATION', `Décalage du volet recalibré : ${measured} px (appliqué aux prochaines synchronisations).`);
+  }
+}
+
 function applyGuestCustomizations(wv, provider) {
   if (provider.guestCss) {
     wv.insertCSS(provider.guestCss).catch(() => {});
   }
   if (provider.guestScript) {
-    wv.executeJavaScript(provider.guestScript).catch(() => {});
+    wv.executeJavaScript(provider.guestScript).then((info) => {
+      if (info && typeof info === 'object') {
+        const text = Object.entries(info).map(([k, v]) => `${k}=${escapeHtml(String(v))}`).join(' · ');
+        logEvent(provider.id, 'GUEST_SCRIPT', text);
+        calibrateUrlShift(provider, info);
+      }
+    }).catch(() => {});
   }
   if (Array.isArray(provider.consentSelectors) && provider.consentSelectors.length > 0) {
     // Clique le premier bouton trouvé, toutes les 400 ms pendant 6 s au plus
@@ -549,6 +725,7 @@ let liveSyncTimer = null;
 function onGesturePhase(providerId, phase) {
   if (phase === 'down') {
     gestureActive.set(providerId, true);
+    hideMirrorCursors();
   } else if (phase === 'up') {
     gestureActive.set(providerId, false);
     // Fin du glisser : la sync complète n'attend plus que la stabilisation (inertie)
@@ -593,11 +770,14 @@ function handleUrlChange(sourceProvider, newUrl) {
   // 1. Ignorer pendant la phase de démarrage ou si la sync est désactivée
   if (isStartupGracePeriod || !state.isSyncActive) return;
 
-  // 2. Ignorer formellement tout changement venant d'un panneau masqué / en arrière-plan
-  if (!isPaneVisible(sourceProvider.id)) return;
+  // 2. Ignorer formellement tout changement venant d'un panneau masqué / en arrière-plan,
+  //    ou d'un panneau désynchronisé par l'utilisateur (F3)
+  if (!isPaneVisible(sourceProvider.id) || state.lockedPanes.has(sourceProvider.id)) return;
 
-  const parsed = sourceProvider.parseUrl(newUrl);
-  if (!parsed || isNaN(parsed.lat) || isNaN(parsed.lng)) return;
+  const rawParsed = sourceProvider.parseUrl(newUrl);
+  if (!rawParsed || isNaN(rawParsed.lat) || isNaN(rawParsed.lng)) return;
+  // Position réellement affichée au centre (URL décalée chez certains sites, voir urlCenterShiftPx)
+  const parsed = correctReportedView(sourceProvider, rawParsed);
 
   // 3. Carte en attente d'écho après une sync : l'écho attendu lève l'attente,
   //    tout le reste (URL intermédiaires du rechargement) est ignoré jusqu'à expiration.
@@ -611,8 +791,11 @@ function handleUrlChange(sourceProvider, newUrl) {
     pendingSync.delete(sourceProvider.id);
   }
 
-  // 4. Seule la carte avec laquelle l'utilisateur a interagi en dernier pilote les autres
-  if (state.lastInteractedProvider && sourceProvider.id !== state.lastInteractedProvider) {
+  // 4. Seule la carte avec laquelle l'utilisateur a interagi en dernier pilote les autres.
+  //    Sans carte maître (démarrage, après une recherche ou un favori), AUCUNE carte ne pilote :
+  //    sinon les réajustements spontanés d'un site (volet replié, URL réécrite avec moins de
+  //    décimales) étaient pris pour des déplacements et propagés en boucle.
+  if (!state.lastInteractedProvider || sourceProvider.id !== state.lastInteractedProvider) {
     return;
   }
 
@@ -665,6 +848,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     && isPaneVisible(p.id) // Ne synchroniser QUE les panneaux actuellement visibles
     && (!onlyIds || onlyIds.includes(p.id))
     && webviews.has(p.id)
+    && !state.lockedPanes.has(p.id) // F3 : panneau désynchronisé
   );
 
   // La carte source est, par définition, déjà à la position courante
@@ -672,14 +856,16 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
   if (targetProviders.length === 0) return;
 
   const targets = targetProviders.map((p) => p.name).join(', ');
-  if (!options.live) logEvent('sync', 'SYNC_DISPATCH', `Source <strong>${sourceProviderId || 'Globale'}</strong> → <span class="highlight">${targets}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${Math.round(state.zoom)})`);
+  if (!options.live) logEvent('sync', 'SYNC_DISPATCH', `Source <strong>${sourceProviderId || 'Globale'}</strong> → <span class="highlight">${targets}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${formatZoom(state.zoom)})`);
 
   targetProviders.forEach((p) => {
     const wv = webviews.get(p.id);
-    const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+    const targetUrl = providerUrl(p);
     const previousView = lastAppliedView.get(p.id);
     lastAppliedView.set(p.id, snapshotView());
-    markPending(p.id); // les URL de cette carte sont ignorées jusqu'à l'écho attendu
+    // F9 : zoom décimal conservé pour les cartes qui l'acceptent, entier sinon
+    const sentZoom = p.fractionalZoom ? MultiMapGeo.urlZoomFine(state.zoom) : MultiMapGeo.urlZoom(state.zoom);
+    markPending(p.id, sentZoom); // les URL de cette carte sont ignorées jusqu'à l'écho attendu
 
     // Un changement de couche passe toujours par l'URL (les API in-page ne gèrent que centre/zoom, B4)
     const layerChanged = !previousView || previousView.layer !== state.layer;
@@ -692,7 +878,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
 
     // P1 : chemin sans rechargement si le fournisseur en propose un, repli sur l'URL sinon
     const script = !layerChanged && typeof p.applyViewScript === 'function'
-      ? p.applyViewScript({ lat: state.lat, lng: state.lng, zoom: Math.round(state.zoom) })
+      ? p.applyViewScript({ lat: state.lat, lng: state.lng, zoom: sentZoom })
       : null;
 
     if (!script) {
@@ -709,7 +895,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
   });
 
   if (!onlyIds && !options.live) {
-    showToast(`Synchronisé sur ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${Math.round(state.zoom)})`);
+    showToast(`Synchronisé sur ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${formatZoom(state.zoom)})`);
   }
 }
 
@@ -795,20 +981,16 @@ function updatePanesVisibility() {
     allPanes.forEach((pane) => {
       pane.classList.toggle('hidden-pane', pane.dataset.providerId !== state.activeTabId);
     });
-  } else if (state.currentLayout === 'split-v' || state.currentLayout === 'split-h') {
-    // Affiche les deux cartes choisies, dans l'ordre de leurs emplacements (F2)
+  } else {
+    // Duo ou grille : les cartes choisies, dans l'ordre de leurs emplacements (F2, F4)
+    const slots = currentSlotKind() === 'duo' ? state.duoPanes : state.gridPanes;
     allPanes.forEach((pane) => {
-      const slot = state.duoPanes.indexOf(pane.dataset.providerId);
+      const slot = slots.indexOf(pane.dataset.providerId);
       pane.classList.toggle('hidden-pane', slot < 0);
       pane.style.order = slot < 0 ? '' : String(slot);
     });
-  } else if (state.currentLayout === 'grid-4') {
-    // Affiche les 4 cartes majeures (Google, Bing, Apple, Yandex)
-    allPanes.forEach((pane, idx) => {
-      pane.classList.toggle('hidden-pane', idx >= 4);
-    });
   }
-  if (state.currentLayout !== 'split-v' && state.currentLayout !== 'split-h') {
+  if (state.currentLayout === 'single') {
     allPanes.forEach((pane) => { pane.style.order = ''; });
   }
 
@@ -830,13 +1012,59 @@ function updateLayoutUI() {
    RECHERCHE UNIVERSELLE & GÉOCODAGE (NOMINATIM OSM)
    ========================================================================== */
 let searchDebounce = null;
+let searchResults = [];        // suggestions affichées
+let searchHighlight = -1;      // suggestion sélectionnée au clavier (F6)
+let skipNextEnterKeyup = false;
+
+const NAV_KEYS = ['ArrowDown', 'ArrowUp', 'Escape', 'Tab'];
+
+function isSearchDropdownOpen() {
+  return !elements.searchResultsDropdown.classList.contains('hidden') && searchResults.length > 0;
+}
+
+function closeSearchDropdown() {
+  elements.searchResultsDropdown.classList.add('hidden');
+  searchHighlight = -1;
+}
+
+// Navigation clavier dans les suggestions : ↑ ↓ pour choisir, Entrée pour valider, Échap pour fermer
+function handleSearchKeydown(e) {
+  if (!isSearchDropdownOpen()) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const n = searchResults.length;
+    searchHighlight = e.key === 'ArrowDown'
+      ? (searchHighlight + 1) % n
+      : (searchHighlight <= 0 ? n - 1 : searchHighlight - 1);
+    updateSearchHighlight();
+  } else if (e.key === 'Enter' && searchHighlight >= 0) {
+    e.preventDefault();
+    skipNextEnterKeyup = true;
+    pickSearchResult(searchResults[searchHighlight]);
+  } else if (e.key === 'Escape') {
+    closeSearchDropdown();
+  }
+}
+
+function updateSearchHighlight() {
+  Array.from(elements.searchResultsDropdown.children).forEach((el, i) => {
+    el.classList.toggle('highlighted', i === searchHighlight);
+    if (i === searchHighlight) el.scrollIntoView({ block: 'nearest' });
+  });
+}
+
 function handleSearchInput(e) {
+  if (NAV_KEYS.includes(e.key)) return;
+  if (e.key === 'Enter' && skipNextEnterKeyup) {
+    skipNextEnterKeyup = false;
+    return;
+  }
   const query = e.target.value.trim();
 
   // Détection directe de coordonnées "lat, lng" (ou "48,8584 2,2945" / "48,8584; 2,2945")
   const coords = parseCoordinates(query);
   if (coords && e.key === 'Enter') {
-    elements.searchResultsDropdown.classList.add('hidden');
+    closeSearchDropdown();
     if (Math.abs(coords.lat) > 90 || Math.abs(coords.lng) > 180) {
       showToast('Coordonnées hors plage : latitude entre -90 et 90, longitude entre -180 et 180');
       return;
@@ -847,20 +1075,21 @@ function handleSearchInput(e) {
   }
 
   if (e.key === 'Enter' && query.length > 1) {
+    clearTimeout(searchDebounce);
     executeGeocoding(query);
     return;
   }
 
-  // Suggestions avec debounce
+  // Suggestions avec debounce (pas de suggestion pour une saisie de coordonnées)
   clearTimeout(searchDebounce);
-  if (query.length < 3) {
-    elements.searchResultsDropdown.classList.add('hidden');
+  if (query.length < 3 || coords) {
+    closeSearchDropdown();
     return;
   }
 
   searchDebounce = setTimeout(() => {
-    fetchSuggestions(query);
-  }, 350);
+    requestSuggestions(query);
+  }, 400);
 }
 
 /**
@@ -877,19 +1106,36 @@ function parseCoordinates(text) {
   return isNaN(lat) || isNaN(lng) ? null : { lat, lng };
 }
 
-async function fetchSuggestions(query) {
+async function geocode(query, limit) {
+  if (!window.multimap || typeof window.multimap.geocode !== 'function') return [];
+  return window.multimap.geocode(query, limit);
+}
+
+// Une seule requête de suggestions à la fois : Nominatim est limité à 1 requête/s (file côté
+// processus principal) ; pendant l'attente, seule la dernière saisie est conservée.
+let suggestInFlight = false;
+let suggestPendingQuery = null;
+async function requestSuggestions(query) {
+  if (suggestInFlight) {
+    suggestPendingQuery = query;
+    return;
+  }
+  suggestInFlight = true;
   elements.searchSpinner.classList.remove('hidden');
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`;
-    const res = await fetch(url, {
-      headers: { 'Accept-Language': 'fr,en' }
-    });
-    const data = await res.json();
-    renderSearchResults(data);
+    const results = await geocode(query, 5);
+    // Ignorer une réponse devenue obsolète (le champ a changé entre-temps)
+    if (elements.globalSearchInput.value.trim() === query) renderSearchResults(results);
   } catch (err) {
     console.error('[MultiMap] Erreur de recherche :', err);
   } finally {
+    suggestInFlight = false;
     elements.searchSpinner.classList.add('hidden');
+    if (suggestPendingQuery) {
+      const next = suggestPendingQuery;
+      suggestPendingQuery = null;
+      if (elements.globalSearchInput.value.trim() === next) requestSuggestions(next);
+    }
   }
 }
 
@@ -897,34 +1143,42 @@ async function executeGeocoding(query) {
   elements.searchSpinner.classList.remove('hidden');
   logEvent('system', 'GEOCODE_QUERY', `Recherche géocodée pour "${escapeHtml(query)}"`);
   try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
-    const res = await fetch(url);
-    const data = await res.json();
-    if (data && data.length > 0) {
-      const lat = parseFloat(data[0].lat);
-      const lng = parseFloat(data[0].lon);
-      logEvent('system', 'GEOCODE_RESULT', `Résultat trouvé pour "${escapeHtml(query)}" : [${lat.toFixed(6)}, ${lng.toFixed(6)}] (${escapeHtml(data[0].display_name)})`);
+    const data = await geocode(query, 1);
+    if (data.length > 0) {
+      const { lat, lon: lng, display_name: name } = data[0];
+      logEvent('system', 'GEOCODE_RESULT', `Résultat trouvé pour "${escapeHtml(query)}" : [${lat.toFixed(6)}, ${lng.toFixed(6)}] (${escapeHtml(name)})`);
       jumpToCoordinates(lat, lng, 15);
-      elements.searchResultsDropdown.classList.add('hidden');
+      closeSearchDropdown();
     } else {
       logEvent('system', 'GEOCODE_EMPTY', `Aucun résultat pour "${escapeHtml(query)}"`);
       showToast('Aucun résultat trouvé pour cette recherche.');
     }
   } catch (err) {
     console.error('[MultiMap] Erreur géocodage :', err);
+    showToast('Recherche indisponible (réseau ou service Nominatim).');
   } finally {
     elements.searchSpinner.classList.add('hidden');
   }
 }
 
+function pickSearchResult(item) {
+  const shortName = item.display_name.split(',')[0];
+  logEvent('system', 'SUGGESTION_PICK', `Sélection du lieu : ${escapeHtml(shortName)} -> [${item.lat.toFixed(6)}, ${item.lon.toFixed(6)}]`);
+  jumpToCoordinates(item.lat, item.lon, 15);
+  elements.globalSearchInput.value = shortName;
+  closeSearchDropdown();
+}
+
 function renderSearchResults(results) {
-  if (!results || results.length === 0) {
-    elements.searchResultsDropdown.classList.add('hidden');
+  searchResults = Array.isArray(results) ? results : [];
+  searchHighlight = -1;
+  if (searchResults.length === 0) {
+    closeSearchDropdown();
     return;
   }
 
   elements.searchResultsDropdown.innerHTML = '';
-  results.forEach((item) => {
+  searchResults.forEach((item, index) => {
     const div = document.createElement('div');
     div.className = 'search-result-item';
     const icon = document.createElement('span');
@@ -935,13 +1189,10 @@ function renderSearchResults(results) {
     name.textContent = item.display_name;
     name.title = item.display_name;
     div.append(icon, name);
-    div.addEventListener('click', () => {
-      const lat = parseFloat(item.lat);
-      const lng = parseFloat(item.lon);
-      logEvent('system', 'SUGGESTION_PICK', `Sélection du lieu : ${escapeHtml(item.display_name.split(',')[0])} -> [${lat.toFixed(6)}, ${lng.toFixed(6)}]`);
-      jumpToCoordinates(lat, lng, 15);
-      elements.globalSearchInput.value = item.display_name.split(',')[0];
-      elements.searchResultsDropdown.classList.add('hidden');
+    div.addEventListener('click', () => pickSearchResult(item));
+    div.addEventListener('mouseenter', () => {
+      searchHighlight = index;
+      updateSearchHighlight();
     });
     elements.searchResultsDropdown.appendChild(div);
   });
@@ -997,6 +1248,15 @@ function renderBookmarksList() {
     const zoom = document.createElement('span');
     zoom.className = 'bookmark-zoom';
     zoom.textContent = `z${Math.round(b.zoom)}`;
+    const rename = document.createElement('button');
+    rename.className = 'bookmark-rename';
+    rename.title = 'Renommer ce repère';
+    rename.textContent = '✎';
+    rename.addEventListener('click', (e) => {
+      e.stopPropagation();
+      startBookmarkRename(item, name, index);
+    });
+
     const del = document.createElement('button');
     del.className = 'bookmark-delete';
     del.title = 'Supprimer ce repère';
@@ -1009,7 +1269,7 @@ function renderBookmarksList() {
       logEvent('system', 'BOOKMARK_DELETE', `Repère supprimé : "${escapeHtml(b.name)}"`);
     });
 
-    item.append(icon, name, zoom, del);
+    item.append(icon, name, zoom, rename, del);
     item.addEventListener('click', () => {
       logEvent('system', 'BOOKMARK_CLICK', `Chargement du favori : "${escapeHtml(b.name)}" -> [${b.lat}, ${b.lng}] (Zoom ${b.zoom})`);
       jumpToCoordinates(b.lat, b.lng, b.zoom);
@@ -1017,6 +1277,164 @@ function renderBookmarksList() {
     });
     elements.bookmarksList.appendChild(item);
   });
+}
+
+// Renommage inline : Entrée ou perte du focus valide, Échap annule
+function startBookmarkRename(item, nameSpan, index) {
+  const input = document.createElement('input');
+  input.className = 'bookmark-name-input';
+  input.value = bookmarks[index].name;
+  input.maxLength = 80;
+  let done = false;
+  const finish = (commit) => {
+    if (done) return;
+    done = true;
+    const newName = input.value.trim();
+    if (commit && newName && newName !== bookmarks[index].name) {
+      logEvent('system', 'BOOKMARK_RENAME', `Repère renommé : "${escapeHtml(bookmarks[index].name)}" → "${escapeHtml(newName)}"`);
+      bookmarks[index].name = newName;
+      saveBookmarks();
+    }
+    renderBookmarksList();
+  };
+  input.addEventListener('click', (e) => e.stopPropagation());
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+  nameSpan.replaceWith(input);
+  input.focus();
+  input.select();
+}
+
+/* ---------- F5 : export / import GeoJSON ---------- */
+function exportBookmarks() {
+  const geojson = MultiMapGeo.bookmarksToGeoJSON(bookmarks);
+  const blob = new Blob([JSON.stringify(geojson, null, 2)], { type: 'application/geo+json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'multimap-reperes.geojson';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  logEvent('system', 'BOOKMARK_EXPORT', `${bookmarks.length} repère(s) exporté(s) en GeoJSON`);
+}
+
+function importBookmarksFromFile(file) {
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) {
+    showToast('Fichier trop volumineux (5 Mo maximum)');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    let imported = [];
+    try {
+      imported = MultiMapGeo.geoJSONToBookmarks(JSON.parse(String(reader.result)));
+    } catch (e) {
+      showToast('Fichier illisible : GeoJSON attendu');
+      return;
+    }
+    // Pas de doublon (même nom au même endroit)
+    const isDuplicate = (n) => bookmarks.some((b) => b.name === n.name
+      && Math.abs(b.lat - n.lat) < 1e-6 && Math.abs(b.lng - n.lng) < 1e-6);
+    const added = imported.filter((n) => !isDuplicate(n));
+    bookmarks.push(...added);
+    saveBookmarks();
+    renderBookmarksList();
+    const ignored = imported.length - added.length;
+    showToast(added.length > 0
+      ? `${added.length} repère(s) importé(s)${ignored ? ` (${ignored} doublon(s) ignoré(s))` : ''}`
+      : 'Aucun nouveau repère dans ce fichier');
+    logEvent('system', 'BOOKMARK_IMPORT', `Import GeoJSON : ${added.length} ajouté(s), ${ignored} doublon(s)`);
+  };
+  reader.readAsText(file);
+}
+
+/* ---------- F7 : formats de copie des coordonnées ---------- */
+function toggleCoordsMenu() {
+  const menu = elements.coordsMenu;
+  if (!menu.classList.contains('hidden')) {
+    menu.classList.add('hidden');
+    return;
+  }
+  menu.innerHTML = '';
+  const view = snapshotView();
+  MultiMapGeo.COPY_FORMATS.forEach((fmt) => {
+    const value = fmt.format(view);
+    const item = document.createElement('div');
+    item.className = 'coords-menu-item';
+    const label = document.createElement('span');
+    label.className = 'coords-menu-label';
+    label.textContent = fmt.label;
+    const val = document.createElement('span');
+    val.className = 'coords-menu-value';
+    val.textContent = value;
+    val.title = value;
+    item.append(label, val);
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      copyTextSafely(value, `Copié : ${fmt.label}`);
+      logEvent('system', 'CLIPBOARD_COPY', `Copie (${escapeHtml(fmt.label)}) : ${escapeHtml(value)}`);
+      menu.classList.add('hidden');
+    });
+    menu.appendChild(item);
+  });
+  menu.classList.remove('hidden');
+}
+
+/* ---------- F1 : mémorisation de la session ---------- */
+const SESSION_KEY = 'multimap_session';
+const LAYOUTS = ['single', 'split-v', 'split-h', 'grid-4'];
+
+function loadSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY));
+    if (!saved || typeof saved !== 'object') return;
+    if (Number.isFinite(saved.lat) && Number.isFinite(saved.lng)) {
+      Object.assign(state, MultiMapGeo.normalizeView(saved, state.zoom));
+    }
+    if (saved.layer === 'map' || saved.layer === 'satellite') state.layer = saved.layer;
+    if (LAYOUTS.includes(saved.currentLayout)) state.currentLayout = saved.currentLayout;
+    if (PROVIDERS.some((p) => p.id === saved.activeTabId)) state.activeTabId = saved.activeTabId;
+    if (typeof saved.isSyncActive === 'boolean') state.isSyncActive = saved.isSyncActive;
+    if (typeof saved.crosshairVisible === 'boolean') state.crosshairVisible = saved.crosshairVisible;
+    if (typeof saved.mirrorCursor === 'boolean') state.mirrorCursor = saved.mirrorCursor;
+  } catch (e) {}
+}
+
+let lastSavedSession = '';
+function saveSession() {
+  const json = JSON.stringify({
+    lat: state.lat, lng: state.lng, zoom: state.zoom, layer: state.layer,
+    currentLayout: state.currentLayout, activeTabId: state.activeTabId,
+    isSyncActive: state.isSyncActive, crosshairVisible: state.crosshairVisible, mirrorCursor: state.mirrorCursor
+  });
+  if (json === lastSavedSession) return;
+  try {
+    localStorage.setItem(SESSION_KEY, json);
+    lastSavedSession = json;
+  } catch (e) {}
+}
+
+// Reporte dans l'interface l'état restauré (couche, sync, réticule)
+function applyRestoredStateToUI() {
+  elements.btnLayerSatellite.classList.toggle('active', state.layer === 'satellite');
+  elements.btnLayerMap.classList.toggle('active', state.layer !== 'satellite');
+  updateSyncButton();
+  elements.btnToggleCrosshair.classList.toggle('active', state.crosshairVisible);
+  elements.btnToggleMirror.classList.toggle('active', state.mirrorCursor);
+  document.querySelectorAll('.tab-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.id === state.activeTabId));
+}
+
+function updateSyncButton() {
+  elements.btnToggleSync.classList.toggle('active', state.isSyncActive);
+  elements.btnToggleSync.classList.toggle('paused', !state.isSyncActive);
+  elements.syncStatusText.textContent = state.isSyncActive ? 'Sync Activée' : 'Sync en Pause';
 }
 
 function escapeHtml(text) {
@@ -1058,7 +1476,12 @@ function addCurrentAsBookmark(rawName) {
    ========================================================================== */
 function updateCoordsUI() {
   elements.coordsDisplay.textContent = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
-  elements.zoomDisplay.textContent = Math.round(state.zoom);
+  elements.zoomDisplay.textContent = formatZoom(state.zoom);
+}
+
+// Zoom affiché : entier si possible, sinon au dixième (16 / 16.5)
+function formatZoom(zoom) {
+  return String(MultiMapGeo.urlZoomFine(zoom));
 }
 
 function copyCoordsToClipboard() {
@@ -1092,11 +1515,16 @@ function setupEventListeners() {
   // Bascule du statut de synchronisation
   elements.btnToggleSync.addEventListener('click', () => {
     state.isSyncActive = !state.isSyncActive;
-    elements.btnToggleSync.classList.toggle('active', state.isSyncActive);
-    elements.btnToggleSync.classList.toggle('paused', !state.isSyncActive);
-    elements.syncStatusText.textContent = state.isSyncActive ? 'Sync Activée' : 'Sync en Pause';
+    updateSyncButton();
     logEvent('sync', 'SYNC_TOGGLE', `Synchronisation automatique ${state.isSyncActive ? 'ACTIVÉE' : 'MISE EN PAUSE'}`);
     showToast(state.isSyncActive ? 'Synchronisation activée' : 'Synchronisation mise en pause');
+  });
+
+  // Curseur miroir (F8)
+  elements.btnToggleMirror.addEventListener('click', () => {
+    setMirrorCursor(!state.mirrorCursor);
+    logEvent('system', 'MIRROR_CURSOR', `Curseur miroir : ${state.mirrorCursor ? 'ACTIVÉ' : 'DÉSACTIVÉ'}`);
+    showToast(state.mirrorCursor ? 'Curseur miroir activé' : 'Curseur miroir désactivé');
   });
 
   // Réticule central
@@ -1109,9 +1537,29 @@ function setupEventListeners() {
 
   // Copie des coordonnées
   elements.coordsPill.addEventListener('click', copyCoordsToClipboard);
+  elements.coordsPill.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleCoordsMenu();
+  });
+
+  // Favoris : export / import GeoJSON
+  elements.btnExportBookmarks.addEventListener('click', (e) => {
+    e.stopPropagation();
+    exportBookmarks();
+  });
+  elements.btnImportBookmarks.addEventListener('click', (e) => {
+    e.stopPropagation();
+    elements.bookmarksFileInput.value = '';
+    elements.bookmarksFileInput.click();
+  });
+  elements.bookmarksFileInput.addEventListener('change', () => {
+    importBookmarksFromFile(elements.bookmarksFileInput.files[0]);
+  });
 
   // Recherche
   elements.globalSearchInput.addEventListener('keyup', handleSearchInput);
+  elements.globalSearchInput.addEventListener('keydown', handleSearchKeydown);
 
   // Fermer la recherche et les favoris lors d'un clic en dehors
   document.addEventListener('click', (e) => {
@@ -1120,6 +1568,9 @@ function setupEventListeners() {
     }
     if (!elements.bookmarksDropdown.contains(e.target) && !elements.btnBookmarksMenu.contains(e.target)) {
       elements.bookmarksDropdown.classList.add('hidden');
+    }
+    if (!elements.coordsMenu.contains(e.target)) {
+      elements.coordsMenu.classList.add('hidden');
     }
   });
 

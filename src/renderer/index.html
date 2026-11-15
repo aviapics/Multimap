@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <!-- CSP de l'interface (S3) : aucun script inline ni distant ; les cartes (<webview>) ont leur propre contexte -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://nominatim.openstreetmap.org; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>MultiMap Desktop — Synchronisateur Cartographique</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -43,7 +43,7 @@
 
       <!-- CENTRE : COORDONNÉES EN DIRECT -->
       <div class="header-center">
-        <div class="coords-pill" id="coordsPill" title="Cliquer pour copier les coordonnées">
+        <div class="coords-pill" id="coordsPill" title="Clic : copier lat, lng — Clic droit : autres formats">
           <span class="coords-icon">📍</span>
           <span class="coords-label">WGS84:</span>
           <span id="coordsDisplay" class="coords-value">48.858400, 2.294500</span>
@@ -52,6 +52,8 @@
           <span id="zoomDisplay" class="zoom-value">16</span>
           <span id="copyTooltip" class="copy-badge">Copié !</span>
         </div>
+        <!-- MENU DES FORMATS DE COPIE (clic droit sur les coordonnées) -->
+        <div id="coordsMenu" class="bookmarks-dropdown coords-menu hidden"></div>
       </div>
 
       <!-- DROITE : CONTRÔLES GLOBAUX -->
@@ -80,6 +82,11 @@
           <span>🎯</span>
         </button>
 
+        <!-- CURSEUR MIROIR (F8) -->
+        <button id="btnToggleMirror" class="action-btn icon-only-btn" title="Curseur miroir : montrer sur les autres cartes l'endroit survolé">
+          <span>🖱️</span>
+        </button>
+
         <!-- FAVORIS / PRESETS -->
         <div class="bookmarks-wrapper">
           <button id="btnBookmarksMenu" class="action-btn icon-only-btn" title="Lieux remarquables & Repères">
@@ -96,6 +103,11 @@
             </form>
             <div class="bookmarks-list" id="bookmarksList">
               <!-- Rempli par JavaScript -->
+            </div>
+            <div class="bookmarks-footer">
+              <button id="btnExportBookmarks" class="btn-tiny" title="Enregistrer les repères dans un fichier GeoJSON">Exporter</button>
+              <button id="btnImportBookmarks" class="btn-tiny" title="Ajouter des repères depuis un fichier GeoJSON">Importer</button>
+              <input id="bookmarksFileInput" type="file" accept=".geojson,.json,application/geo+json,application/json" hidden>
             </div>
           </div>
         </div>
@@ -144,7 +156,7 @@
           </svg>
           <span>Duo H</span>
         </button>
-        <button class="layout-btn active" data-layout="grid-4" title="Grille 2x2 (Google, Bing, Apple, Yandex)">
+        <button class="layout-btn active" data-layout="grid-4" title="Grille 2x2 (cartes au choix dans chaque panneau)">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
             <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
             <line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" stroke-width="1.8"/>

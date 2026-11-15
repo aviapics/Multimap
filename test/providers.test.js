@@ -32,11 +32,16 @@ describe('Aller-retour parseUrl(getUrl(v)) ≈ v', () => {
     { lat: -33.856784, lng: 151.215297, zoom: 12 }, // Sydney (hémisphère sud, longitude est)
     { lat: 40.758, lng: -73.9855, zoom: 18 },       // New York (longitude ouest)
     { lat: 64.1466, lng: -21.9426, zoom: 5 },       // Reykjavik (faible zoom)
-    { lat: 0, lng: 0, zoom: 3 }                     // Origine
+    { lat: 0, lng: 0, zoom: 3 },                    // Origine
+    // Régression : un 2nd nombre commençant par « 2 » perdait ce chiffre (séparateur [,%2C\s])
+    { lat: 29.9792, lng: 31.1342, zoom: 16 },       // Gizeh (Yandex : ll=31.13,29.97)
+    { lat: -26.2041, lng: 28.0473, zoom: 13 },      // Johannesburg (Apple : ll=-26.20,28.04)
+    { lat: 22.3193, lng: 114.1694, zoom: 14 }       // Hong Kong
   ];
 
   for (const p of PROVIDERS) {
-    for (const layer of ['map', 'satellite']) {
+    const layers = p.supportsSatellite === false ? ['map'] : ['map', 'satellite'];
+    for (const layer of layers) {
       test(`${p.id} / ${layer}`, () => {
         for (const v of views) {
           const url = p.getUrl(v.lat, v.lng, v.zoom, layer);
@@ -165,8 +170,8 @@ describe('Yandex : formats d\'URL réels', () => {
 });
 
 describe('Couche explicite ou par défaut (layerExplicit)', () => {
-  test('getUrl porte toujours la couche, quel que soit le fournisseur', () => {
-    for (const p of PROVIDERS) {
+  test('getUrl porte toujours la couche, quel que soit le fournisseur (avec imagerie satellite)', () => {
+    for (const p of PROVIDERS.filter((x) => x.supportsSatellite !== false)) {
       for (const layer of ['map', 'satellite']) {
         const parsed = p.parseUrl(p.getUrl(48.8584, 2.2945, 16, layer));
         assert.equal(parsed.layerExplicit, true, `${p.id} / ${layer}`);
@@ -323,31 +328,109 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
 describe('guestScript (scripts exécutés à chaque chargement)', () => {
   const vm = require('node:vm');
 
-  // Exécute le script avec un faux document et des timers synchrones contrôlés
-  function runGuestScript(script, button) {
+  const LOADED_URL = 'https://yandex.com/maps/?ll=2.330466%2C48.858400&z=16&l=map';
+  const SHIFTED_URL = 'https://yandex.com/maps/?ll=2.334966%2C48.858400&z=16&l=map';
+
+  // Exécute le script avec un faux document, une fausse page et des timers synchrones contrôlés.
+  // Un clic sur le bouton simule le comportement de Yandex : l'URL se décale (centre recalculé).
+  function runGuestScript(script, buttonLeft) {
     const intervals = [];
+    const pushed = [];
+    const events = [];
+    const location = { href: LOADED_URL };
+    let clicks = 0;
+    const button = buttonLeft === null ? null : {
+      getBoundingClientRect: () => ({ left: buttonLeft }),
+      click: () => { clicks++; location.href = SHIFTED_URL; }
+    };
     const ctx = vm.createContext({
       document: { querySelector: (sel) => (sel === '.sidebar-toggle-button' ? button : null) },
+      location,
+      history: { state: null, pushState: (st, title, url) => { pushed.push(url); location.href = url; } },
+      PopStateEvent: function (type) { this.type = type; },
+      dispatchEvent: (e) => events.push(e.type),
       setInterval: (fn) => { intervals.push(fn); return intervals.length; },
-      clearInterval: (id) => { intervals[id - 1] = null; }
+      clearInterval: (id) => { intervals[id - 1] = null; },
+      setTimeout: (fn) => fn()
     });
-    vm.runInContext(script, ctx);
-    for (let i = 0; i < 30; i++) intervals.forEach((fn) => fn && fn());
+    const result = vm.runInContext(script, ctx); // promesse du diagnostic renvoyé à l'hôte
+    for (let i = 0; i < 40; i++) intervals.forEach((fn) => fn && fn());
+    return { clicks, pushed, events, finalUrl: location.href, result };
   }
 
-  test('Yandex : replie le volet ouvert (bouton loin du bord gauche), une seule fois', () => {
-    let clicks = 0;
-    runGuestScript(byId.yandex.guestScript, { getBoundingClientRect: () => ({ left: 428 }), click: () => clicks++ });
-    assert.equal(clicks, 1);
+  test('Yandex : replie le volet ouvert une seule fois et rapporte les URL avant / après', async () => {
+    const r = runGuestScript(byId.yandex.guestScript, 428);
+    const info = await r.result;
+    assert.equal(info.clicked, true);
+    assert.equal(info.before, LOADED_URL);
+    assert.equal(info.after, SHIFTED_URL);
+    assert.equal(r.clicks, 1);
+    // Plus de « retour arrière » simulé : le décalage est compensé à l'envoi par l'hôte
+    assert.deepEqual(r.pushed, []);
+    assert.deepEqual(r.events, []);
   });
 
-  test('Yandex : ne touche pas un volet déjà replié (le bouton le rouvrirait)', () => {
-    let clicks = 0;
-    runGuestScript(byId.yandex.guestScript, { getBoundingClientRect: () => ({ left: 8 }), click: () => clicks++ });
-    assert.equal(clicks, 0);
+  test('Yandex : le décalage mesuré sur ces URL vaut 210 px (valeur déclarée)', async () => {
+    const Geo = require('../src/geo.js');
+    const info = await runGuestScript(byId.yandex.guestScript, 428).result;
+    const before = byId.yandex.parseUrl(info.before);
+    const after = byId.yandex.parseUrl(info.after);
+    assert.equal(Math.round(Geo.lngDeltaInPixels(before.lng, after.lng, before.zoom)), byId.yandex.urlCenterShiftPx);
+  });
+
+  test('Yandex : ne touche pas un volet déjà replié (le bouton le rouvrirait)', async () => {
+    const r = runGuestScript(byId.yandex.guestScript, 8);
+    assert.equal((await r.result).clicked, false);
+    assert.equal(r.clicks, 0);
+    assert.deepEqual(r.pushed, []);
   });
 
   test('Yandex : bouton absent → aucun clic, abandon après la fenêtre d\'essai', () => {
-    assert.doesNotThrow(() => runGuestScript(byId.yandex.guestScript, null));
+    const r = runGuestScript(byId.yandex.guestScript, null);
+    assert.equal(r.clicks, 0);
+  });
+});
+
+describe('Zoom décimal (F9)', () => {
+  test('Google, Bing, Yandex : zoom au dixième conservé dans l\'URL et relu', () => {
+    for (const id of ['google', 'bing', 'yandex']) {
+      const p = byId[id];
+      const url = p.getUrl(48.8584, 2.2945, 16.54, 'map');
+      assert.equal(p.parseUrl(url).zoom, 16.5, `${id} : ${url}`);
+    }
+    assert.match(byId.google.getUrl(48.8584, 2.2945, 16.5, 'map'), /,16\.5z/);
+    assert.match(byId.google.getUrl(48.8584, 2.2945, 16, 'map'), /,16z/); // pas de « 16.0z »
+  });
+
+  test('Apple : zoom entier dans l\'URL (le décimal passe par MapKit)', () => {
+    assert.match(byId.apple.getUrl(48.8584, 2.2945, 16.5, 'map'), /&z=17&/);
+  });
+});
+
+describe('OpenStreetMap (F4)', () => {
+  const o = byId.osm;
+
+  test('fragment #map=zoom/lat/lng', () => {
+    assertView(o.parseUrl('https://www.openstreetmap.org/#map=17/48.85837/2.29448'),
+      { lat: 48.85837, lng: 2.29448, zoom: 17, layer: 'map' });
+  });
+
+  test('fragment avec calques et longitude négative', () => {
+    assertView(o.parseUrl('https://www.openstreetmap.org/#map=12/40.7580/-73.9855&layers=C'),
+      { lat: 40.758, lng: -73.9855, zoom: 12 });
+  });
+
+  test('jamais de couche explicite : OSM ne fait pas basculer les autres cartes', () => {
+    assert.equal(o.parseUrl(o.getUrl(48.8584, 2.2945, 16, 'satellite')).layerExplicit, false);
+  });
+
+  test("zoom entier dans l'URL", () => {
+    assert.match(o.getUrl(48.8584, 2.2945, 16.5, 'map'), /#map=17\//);
+  });
+
+  test("même base d'URL d'une vue à l'autre : seul le fragment change (pas de rechargement)", () => {
+    const a = o.getUrl(48.8584, 2.2945, 16, 'map');
+    const b = o.getUrl(40.758, -73.9855, 12, 'map');
+    assert.equal(a.split('#')[0], b.split('#')[0]);
   });
 });

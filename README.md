@@ -1,6 +1,6 @@
 # 🧭 MultiMap Desktop — Windows
 
-Application de bureau (Electron) qui affiche et synchronise simultanément **Google Maps**, **Bing Maps**, **Apple Plans** et **Yandex Maps**, pour comparer les fournisseurs au même endroit, à la même échelle.
+Application de bureau (Electron) qui affiche et synchronise simultanément **Google Maps**, **Bing Maps**, **Apple Plans**, **Yandex Maps** et **OpenStreetMap**, pour comparer les fournisseurs au même endroit, à la même échelle.
 
 ![MultiMap Icon](./src/icon.png)
 
@@ -9,19 +9,24 @@ Application de bureau (Electron) qui affiche et synchronise simultanément **Goo
 ## 🚀 Fonctionnalités
 
 - **Synchronisation position + zoom** : déplacez ou zoomez sur n'importe quelle carte, les autres suivent.
-  - Bing et Apple sont déplacés **sans rechargement** (API de la page : MapLibre GL pour Bing, MapKit JS pour Apple).
+  - Bing et Apple sont déplacés **sans rechargement** (API de la page : MapLibre GL pour Bing, MapKit JS pour Apple), OpenStreetMap aussi (position dans le fragment `#map=` de l'URL).
+  - Zoom décimal conservé (16.5) pour les cartes qui l'acceptent.
+  - 🔓 / 🔒 dans la barre d'un panneau : **désynchroniser temporairement** une carte ; elle se recale au déverrouillage.
   - Google et Yandex sont rechargés **une seule fois par geste**, au relâchement de la souris.
 - **Bascule Plan / Satellite** globale, depuis la barre d'outils ou depuis l'interface native de n'importe quelle carte.
 - **Dispositions** :
   - 📑 **Onglets** (une carte à la fois) — cliquer un onglet en mode grille bascule sur cette carte
   - ▥ / ▤ **Duo vertical / horizontal** — choix des deux cartes affichées via le menu de chaque panneau (mémorisé)
-  - ⊞ **Grille 2×2** — les 4 cartes
+  - ⊞ **Grille 2×2** — 4 cartes au choix parmi 5, via le menu de chaque panneau (mémorisé)
   - Une carte qui redevient visible est automatiquement recalée sur la position courante.
-- **Recherche** d'adresses et de lieux via OpenStreetMap Nominatim (suggestions automatiques).
+- **Recherche** d'adresses et de lieux via OpenStreetMap Nominatim : suggestions automatiques, navigation au clavier (↑ ↓ Entrée Échap), au plus 1 requête/s conformément à la politique d'usage de Nominatim.
 - **Saisie directe de coordonnées** : `48.8584, 2.2945`, `48.8584 2.2945`, ou au format français `48,8584 2,2945` / `48,8584; 2,2945`.
 - **Réticule** au centre de chaque carte, pour comparer l'alignement au pixel près.
-- **Favoris** : lieux préconfigurés, ajout de la position courante (champ inline), suppression (✕ au survol).
-- **Copie des coordonnées** en un clic sur le badge `lat, lng`.
+- **Curseur miroir** (🖱️) : un point indique sur les autres cartes l'endroit survolé.
+- **Favoris** : lieux préconfigurés, ajout de la position courante, renommage (✎) et suppression (✕) au survol, **export / import GeoJSON**.
+- **Copie des coordonnées** : clic sur le badge `lat, lng` ; **clic droit** pour les autres formats (degrés-minutes-secondes, lien Google Maps, lien OpenStreetMap, URI `geo:`).
+- **Session mémorisée** : position, zoom, couche, disposition, carte affichée, sync et réticule sont restaurés au lancement.
+- **Volet latéral de Yandex** replié automatiquement pour que la carte occupe tout son panneau.
 - **Console d'événements** (Ctrl+L) : mouvements, synchronisations, chargements — utile pour diagnostiquer.
 
 ### ⌨️ Raccourcis
@@ -32,7 +37,7 @@ Actifs même quand le focus est dans une carte.
 |---|---|
 | Ctrl+K | Recherche |
 | Ctrl+L | Console d'événements |
-| Ctrl+1 … Ctrl+4 | Afficher Google / Bing / Apple / Yandex |
+| Ctrl+1 … Ctrl+5 | Afficher Google / Bing / Apple / Yandex / OpenStreetMap |
 | F11 / Échap | Plein écran (barres masquées) / quitter |
 | F12 | DevTools de la carte qui a le focus (ou de l'interface) |
 
@@ -47,7 +52,10 @@ npm install
 npm start          # lancement normal (accélération matérielle désactivée)
 npm run start:gpu  # lancement AVEC accélération matérielle (voir « Limitations »)
 npm test           # tests unitaires (node:test, sans dépendance)
+npm run shortcut   # crée un raccourci « MultiMap » sur le Bureau (lancement sans terminal)
 ```
+
+Pour un raccourci qui lance l'app avec le GPU : `powershell -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1 -Gpu`.
 
 ---
 
@@ -64,6 +72,8 @@ npm test           # tests unitaires (node:test, sans dépendance)
 
 - **Google n'a pas d'API publique** sur maps.google.com : il est rechargé à chaque synchronisation, et ne publie sa position qu'à la fin d'un mouvement. Il ne peut donc pas être suivi « en direct ».
 - **Yandex** est encore rechargé (objet carte de la page non identifié).
+- **OpenStreetMap** n'a pas d'imagerie satellite : il reste en Plan quand les autres passent en Satellite.
+- Le **curseur miroir** suppose des cartes centrées sur leur panneau : il est décalé sur une carte dont un volet latéral est ouvert (volet « Rechercher » d'Apple).
 - Les formats d'URL des fournisseurs peuvent changer sans préavis : `npm test` contient des URL de référence par fournisseur ; ajoutez-y une URL réelle quand un format évolue.
 - **Accélération matérielle désactivée par défaut** (contournement d'un ancien bug graphique non documenté) : les 4 cartes WebGL sont rendues par le CPU. `npm run start:gpu` permet de vérifier si le GPU fonctionne désormais correctement.
 - Le cookie de consentement Google (`SOCS`) est daté : si la page de consentement réapparaît, la redirection automatique sert de repli.
@@ -94,7 +104,7 @@ Multimap/
 
 ### Ajouter un fournisseur
 
-Ajouter un objet dans `PROVIDERS` (`src/providers.js`) avec au minimum `id`, `name`, `icon`, `getUrl(lat, lng, zoom, layer)` et `parseUrl(url)` (qui renvoie `{ lat, lng, zoom, layer, layerExplicit }`), puis des tests dans `test/providers.test.js`. `applyViewScript`, `consentSelectors`, `guestCss` et `guestScript` sont optionnels.
+Ajouter un objet dans `PROVIDERS` (`src/providers.js`) avec au minimum `id`, `name`, `icon`, `getUrl(lat, lng, zoom, layer)` et `parseUrl(url)` (qui renvoie `{ lat, lng, zoom, layer, layerExplicit }`), puis des tests dans `test/providers.test.js`. `applyViewScript`, `consentSelectors`, `guestCss`, `guestScript`, `fractionalZoom` et `supportsSatellite` sont optionnels.
 
 ---
 
@@ -106,3 +116,4 @@ Ajouter un objet dans `PROVIDERS` (`src/providers.js`) avec au minimum `id`, `na
 | **Bing Maps** | `style=h` (a, h, b) | `cp=lat~lng&lvl=zoom` | MapLibre `jumpTo` |
 | **Apple Plans** | `t=k` (ou h) | `ll=lat,lng&z=zoom` | MapKit `setRegionAnimated` |
 | **Yandex Maps** | `l=sat,skl` | `ll=lng,lat` *(inversé)* `&z=zoom` | — |
+| **OpenStreetMap** | — | `#map=zoom/lat/lng` | Fragment d'URL |

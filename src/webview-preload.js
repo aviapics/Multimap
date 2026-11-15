@@ -30,7 +30,17 @@ function installMapLibreCapture() {
         const original = proto[name];
         if (typeof original !== 'function') return;
         proto[name] = function (...args) {
-          window.__mmMap = this;
+          // Bing a plusieurs cartes MapLibre (la carte principale et la vignette du sélecteur de
+          // couche) : on garde toujours la plus grande.
+          try {
+            const current = window.__mmMap;
+            if (current !== this) {
+              const area = (m) => {
+                try { const c = m.getContainer(); return c.clientWidth * c.clientHeight; } catch (e) { return 0; }
+              };
+              if (!current || area(this) >= area(current)) window.__mmMap = this;
+            }
+          } catch (e) {}
           return original.apply(this, args);
         };
       });
@@ -86,6 +96,18 @@ window.addEventListener('keydown', (e) => {
   // Seules les touches qui déplacent la carte (flèches, +/-, PageUp/Down) comptent
   if (/^(Arrow|Page)|^[+=-]$/.test(e.key)) signalUserInteraction('key');
 }, { capture: true, passive: true });
+
+// F8 (curseur miroir) : position du pointeur dans la carte, au plus toutes les 40 ms.
+// L'hôte en déduit l'écart au centre et l'affiche sur les autres cartes.
+let lastPointerSent = 0;
+window.addEventListener('pointermove', (e) => {
+  const now = Date.now();
+  if (now - lastPointerSent < 40) return;
+  lastPointerSent = now;
+  ipcRenderer.sendToHost('pointer-pos', e.clientX, e.clientY, window.innerWidth, window.innerHeight);
+}, { capture: true, passive: true });
+document.addEventListener('mouseleave', () => ipcRenderer.sendToHost('pointer-leave'), { passive: true });
+window.addEventListener('blur', () => ipcRenderer.sendToHost('pointer-leave'));
 
 /* Bannières de consentement et CSS propre à un site : appliquées par l'hôte à chaque chargement
    (consentSelectors / guestCss dans providers.js). */

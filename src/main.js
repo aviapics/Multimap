@@ -5,7 +5,7 @@
  * et des raccourcis clavier globaux (actifs même quand le focus est dans une carte).
  */
 
-const { app, BrowserWindow, session, ipcMain, Menu, shell, clipboard } = require('electron');
+const { app, BrowserWindow, session, ipcMain, Menu, shell, clipboard, net } = require('electron');
 const path = require('path');
 
 // Nom de l'application et dossier de données dédié
@@ -24,6 +24,13 @@ if (!gotTheLock) {
 const USE_GPU = process.argv.includes('--mm-gpu');
 if (!USE_GPU) {
   app.disableHardwareAcceleration();
+}
+
+// Journal interne de Chromium limité aux erreurs graves : les « handshake failed ... net_error -100 »
+// (connexions fermées par des traceurs / télémétrie des sites, ou bloquées par un filtrage DNS)
+// encombraient le terminal sans rien signaler d'utile. Lancer avec --mm-verbose pour tout afficher.
+if (!process.argv.includes('--mm-verbose')) {
+  app.commandLine.appendSwitch('log-level', '3');
 }
 
 // NB : ne jamais réactiver 'ignore-certificate-errors' (désactive toute vérification TLS, y compris
@@ -114,7 +121,7 @@ function matchShortcut(input) {
   if (ctrl && !input.alt && !input.shift) {
     if (key.toLowerCase() === 'k') return 'focus-search';
     if (key.toLowerCase() === 'l') return 'toggle-logs';
-    if (/^[1-4]$/.test(key)) return `tab-${key}`;
+    if (/^[1-9]$/.test(key)) return `tab-${key}`;
   }
   return null;
 }
@@ -236,6 +243,42 @@ ipcMain.handle('open-external', (event, url) => {
 ipcMain.handle('write-clipboard', (event, text) => {
   clipboard.writeText(String(text));
   return true;
+});
+
+/* --------------------------------------------------------------------------
+   Géocodage Nominatim (F6), depuis le processus principal pour respecter la politique d'usage :
+   - au plus 1 requête par seconde (file d'attente sérialisée) ;
+   - User-Agent identifiant l'application (nom générique, aucune donnée personnelle).
+   -------------------------------------------------------------------------- */
+const NOMINATIM_UA = 'MultiMap-Desktop/1.0 (application personnelle de comparaison de cartes)';
+const NOMINATIM_MIN_INTERVAL_MS = 1100;
+let nominatimQueue = Promise.resolve();
+let nominatimLastAt = 0;
+
+ipcMain.handle('geocode', (event, query, limit) => {
+  const q = String(query || '').trim().slice(0, 200);
+  const n = Math.max(1, Math.min(10, Number(limit) || 5));
+  if (q.length < 2) return [];
+
+  const run = async () => {
+    const wait = nominatimLastAt + NOMINATIM_MIN_INTERVAL_MS - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    nominatimLastAt = Date.now();
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=${n}&q=${encodeURIComponent(q)}`;
+    const res = await net.fetch(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'fr,en' } });
+    if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
+    const data = await res.json();
+    // On ne renvoie que les champs utiles, typés
+    return (Array.isArray(data) ? data : []).map((item) => ({
+      display_name: String(item.display_name || ''),
+      lat: Number(item.lat),
+      lon: Number(item.lon)
+    })).filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lon));
+  };
+
+  const result = nominatimQueue.then(run, run);
+  nominatimQueue = result.catch(() => {});
+  return result;
 });
 
 app.whenReady().then(() => {

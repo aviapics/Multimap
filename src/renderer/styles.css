@@ -93,6 +93,7 @@ body, html {
 }
 
 .header-center {
+  position: relative;
   flex: 0 1 auto;
   display: flex;
   align-items: center;
@@ -259,6 +260,7 @@ body, html {
   transition: var(--transition-fast);
 }
 
+.search-result-item.highlighted,
 .search-result-item:hover {
   background: var(--bg-hover);
   color: var(--cyan-primary);
@@ -749,18 +751,20 @@ body, html {
   cursor: pointer;
 }
 
-/* Sélecteur de carte : visible seulement dans les modes Duo (F2), à la place du nom */
+/* Sélecteur de carte : visible en Duo et en grille (F2, F4), à la place du nom */
 .pane-provider-select {
   display: none;
 }
 
 .views-container.layout-split-v .pane-provider-select,
-.views-container.layout-split-h .pane-provider-select {
+.views-container.layout-split-h .pane-provider-select,
+.views-container.layout-grid-4 .pane-provider-select {
   display: inline-block;
 }
 
 .views-container.layout-split-v .pane-title-name,
-.views-container.layout-split-h .pane-title-name {
+.views-container.layout-split-h .pane-title-name,
+.views-container.layout-grid-4 .pane-title-name {
   display: none;
 }
 
@@ -1134,5 +1138,134 @@ webview {
    ========================================================================== */
 .app-container.is-fullscreen .app-header,
 .app-container.is-fullscreen .sub-bar {
+  display: none;
+}
+
+/* ==========================================================================
+   Menu des formats de copie des coordonnées (F7)
+   ========================================================================== */
+.coords-menu {
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  width: 300px;
+}
+
+.coords-menu-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 14px;
+  cursor: pointer;
+  transition: var(--transition-fast);
+}
+
+.coords-menu-item:hover {
+  background: var(--bg-hover);
+}
+
+.coords-menu-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.coords-menu-value {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--cyan-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Favoris : renommage inline et actions export / import (F5) */
+.bookmark-rename,
+.bookmark-delete {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.bookmark-item:hover .bookmark-rename,
+.bookmark-item:hover .bookmark-delete {
+  visibility: visible;
+}
+
+.bookmark-rename:hover {
+  color: var(--cyan-primary);
+}
+
+.bookmark-name-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-hover);
+  border: 1px solid var(--cyan-primary);
+  border-radius: 4px;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 6px;
+  user-select: text;
+}
+
+.bookmarks-footer {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  padding: 8px 14px 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* ==========================================================================
+   Panneau désynchronisé (F3)
+   ========================================================================== */
+.map-pane.pane-locked .pane-toolbar {
+  background: rgba(245, 158, 11, 0.12);
+  border-bottom-color: rgba(245, 158, 11, 0.45);
+}
+
+.map-pane.pane-locked .btn-pane-lock {
+  color: #f59e0b;
+}
+
+.map-pane.pane-locked::after {
+  content: 'Désynchronisée';
+  position: absolute;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background: rgba(245, 158, 11, 0.9);
+  color: #111;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+  z-index: 160;
+}
+
+/* ==========================================================================
+   Curseur miroir (F8)
+   ========================================================================== */
+.mirror-cursor {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: rgba(244, 63, 94, 0.85);
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.35), 0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  z-index: 155;
+}
+
+.mirror-cursor.hidden {
   display: none;
 }
