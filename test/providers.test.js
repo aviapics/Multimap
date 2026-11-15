@@ -199,3 +199,123 @@ describe('Couche explicite ou par défaut (layerExplicit)', () => {
     assert.equal(parsed.layerExplicit, true);
   });
 });
+
+describe('applyViewScript (sync sans rechargement, P1)', () => {
+  const vm = require('node:vm');
+  const view = { lat: 48.8584, lng: 2.2945, zoom: 16 };
+
+  // Exécute le script dans un contexte isolé où `window` est l'objet global
+  function runInFakePage(script, globals, setup) {
+    const ctx = vm.createContext({ ...globals });
+    ctx.window = ctx;
+    if (setup) setup(ctx);
+    return vm.runInContext(script, ctx);
+  }
+
+  test('Google n\'a pas de chemin sans rechargement', () => {
+    assert.equal(byId.google.applyViewScript, undefined);
+  });
+
+  test('Bing : trouve l\'objet carte exposé et appelle setView', () => {
+    const calls = [];
+    const fakeMap = { setView: (o) => calls.push(o), getCenter: () => ({}) };
+    function Location(lat, lng) { this.latitude = lat; this.longitude = lng; }
+    const ok = runInFakePage(byId.bing.applyViewScript(view), {
+      Microsoft: { Maps: { Location } },
+      someGlobal: 42,
+      bingMap: fakeMap
+    });
+    assert.equal(ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].center.latitude, view.lat);
+    assert.equal(calls[0].center.longitude, view.lng);
+    assert.equal(calls[0].zoom, 16);
+    assert.equal(calls[0].animate, false);
+  });
+
+  test('Bing / MapLibre : jumpTo avec le décalage de zoom mesuré (lvl 16 ↔ zoom MapLibre 15)', () => {
+    const calls = [];
+    const ml = { jumpTo: (o) => calls.push(o), getZoom: () => 15 };
+    const ok = runInFakePage(byId.bing.applyViewScript({ lat: 40, lng: -73, zoom: 12 }), {
+      __mmMap: ml,
+      location: { href: 'https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16.0&style=r' }
+    });
+    assert.equal(ok, true);
+    assert.equal(calls[0].center[0], -73); // MapLibre : [lng, lat]
+    assert.equal(calls[0].center[1], 40);
+    assert.equal(calls[0].zoom, 11);
+  });
+
+  test('Bing / MapLibre : pas de décalage si lvl et zoom MapLibre coïncident', () => {
+    const calls = [];
+    const ml = { jumpTo: (o) => calls.push(o), getZoom: () => 16 };
+    runInFakePage(byId.bing.applyViewScript({ lat: 40, lng: -73, zoom: 12 }), {
+      __mmMap: ml,
+      location: { href: 'https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16&style=r' }
+    });
+    assert.equal(calls[0].zoom, 12);
+  });
+
+  test('Bing / MapLibre : décalage aberrant ou URL sans lvl → décalage par défaut de 1', () => {
+    const calls = [];
+    const ml = { jumpTo: (o) => calls.push(o), getZoom: () => 3 };
+    runInFakePage(byId.bing.applyViewScript({ lat: 40, lng: -73, zoom: 12 }), {
+      __mmMap: ml,
+      location: { href: 'https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16' }
+    });
+    runInFakePage(byId.bing.applyViewScript({ lat: 40, lng: -73, zoom: 12 }), {
+      __mmMap: ml,
+      location: { href: 'https://www.bing.com/maps' }
+    });
+    assert.equal(calls[0].zoom, 11);
+    assert.equal(calls[1].zoom, 11);
+  });
+
+  test('Bing : renvoie false sans Microsoft.Maps (repli URL)', () => {
+    assert.equal(runInFakePage(byId.bing.applyViewScript(view), {}), false);
+  });
+
+  test('Bing : une propriété de window qui lève une exception est ignorée', () => {
+    const ok = runInFakePage(byId.bing.applyViewScript(view), { Microsoft: { Maps: { Location: function () {} } } }, (ctx) => {
+      // Getter piégé placé AVANT l'objet carte dans l'ordre d'énumération
+      Object.defineProperty(ctx, 'trap', { enumerable: true, get() { throw new Error('piège'); } });
+      ctx.map = { setView() {}, getCenter() {} };
+    });
+    assert.equal(ok, true);
+  });
+
+  test('Apple : appelle setRegionAnimated avec une emprise cohérente avec le zoom', () => {
+    let region = null;
+    function Coordinate(lat, lng) { this.latitude = lat; this.longitude = lng; }
+    function CoordinateSpan(latDelta, lngDelta) { this.latitudeDelta = latDelta; this.longitudeDelta = lngDelta; }
+    function CoordinateRegion(center, span) { this.center = center; this.span = span; }
+    const map = { element: { clientWidth: 1024, clientHeight: 512 }, setRegionAnimated: (r, animate) => { region = r; region.animate = animate; } };
+    const ok = runInFakePage(byId.apple.applyViewScript(view), {
+      mapkit: { maps: [map], Coordinate, CoordinateSpan, CoordinateRegion }
+    });
+    assert.equal(ok, true);
+    assert.equal(region.center.latitude, view.lat);
+    assert.equal(region.animate, false);
+    // 1024 px à zoom 16 : 360 * 1024 / (256 * 65536) ≈ 0.02197°
+    assert.ok(Math.abs(region.span.longitudeDelta - 360 * 1024 / (256 * 65536)) < 1e-9);
+  });
+
+  test('Apple : renvoie false sans mapkit (repli URL)', () => {
+    assert.equal(runInFakePage(byId.apple.applyViewScript(view), {}), false);
+  });
+
+  test('Yandex : appelle setCenter([lat, lng], zoom) sans animation', () => {
+    const calls = [];
+    const fakeMap = { setCenter: (...a) => calls.push(a), getZoom: () => 10, getCenter: () => [0, 0] };
+    const ok = runInFakePage(byId.yandex.applyViewScript(view), { ymapInstance: fakeMap });
+    assert.equal(ok, true);
+    assert.equal(calls[0][0][0], view.lat);
+    assert.equal(calls[0][0][1], view.lng);
+    assert.equal(calls[0][1], 16);
+    assert.equal(calls[0][2].duration, 0);
+  });
+
+  test('Yandex : renvoie false sans objet carte (repli URL)', () => {
+    assert.equal(runInFakePage(byId.yandex.applyViewScript(view), { foo: {} }), false);
+  });
+});

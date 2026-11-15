@@ -7,6 +7,29 @@
  * l'URL ne porte pas le paramètre de couche (la couche renvoyée n'est alors qu'une valeur par défaut).
  */
 
+/*
+ * applyViewScript(view) (optionnel) : renvoie un script exécuté dans la page de la carte
+ * (webview.executeJavaScript) pour la déplacer SANS rechargement. Le script renvoie true en cas
+ * de succès, false sinon ; l'hôte retombe alors sur la navigation par URL (rechargement).
+ * view = { lat, lng, zoom } (zoom entier). La couche n'est jamais appliquée par ce chemin :
+ * un changement de couche passe toujours par l'URL.
+ */
+
+// Recherche (et mise en cache dans window.__mmMap) d'un objet carte exposé dans la page,
+// reconnu par ses méthodes. Chaque propriété de window est lue sous try (getters piégés).
+function findMapObjectSnippet(predicate) {
+  return `
+    const isMap = ${predicate};
+    let map = window.__mmMap;
+    if (!isMap(map)) {
+      map = null;
+      for (const k in window) {
+        try { if (isMap(window[k])) { map = window[k]; break; } } catch (e) {}
+      }
+      window.__mmMap = map;
+    }`;
+}
+
 const PROVIDERS = [
   {
     id: 'google',
@@ -117,6 +140,29 @@ const PROVIDERS = [
       const style = layer === 'satellite' ? 'h' : 'r'; // h = aerial hybrid, r = road
       return `https://www.bing.com/maps?cp=${lat.toFixed(6)}~${lng.toFixed(6)}&lvl=${z}&style=${style}`;
     },
+    // bing.com/maps rend avec MapLibre GL : instance capturée par le preload invité dans
+    // window.__mmMap, déplacée avec jumpTo (sans animation). Le zoom MapLibre (tuiles 512 px)
+    // est en général décalé d'un cran par rapport au lvl de l'URL (tuiles 256 px) : le décalage
+    // est mesuré sur la carte (lvl courant de l'URL − getZoom()), borné à 0 ou 1.
+    // Repli historique : API Bing Maps V8 (Microsoft.Maps, setView), puis URL.
+    applyViewScript: ({ lat, lng, zoom }) => `
+      (function() {
+        try {
+          const ml = window.__mmMap;
+          if (ml && typeof ml.jumpTo === 'function' && typeof ml.getZoom === 'function') {
+            const m = String(location.href).match(/[?&]lvl=([0-9.]+)/);
+            let offset = m ? Math.round(parseFloat(m[1]) - ml.getZoom()) : 1;
+            if (!(offset === 0 || offset === 1)) offset = 1;
+            ml.jumpTo({ center: [${Number(lng)}, ${Number(lat)}], zoom: ${Number(zoom)} - offset });
+            return true;
+          }
+          if (!(window.Microsoft && window.Microsoft.Maps)) return false;
+          ${findMapObjectSnippet("(o) => !!o && typeof o.setView === 'function' && typeof o.getCenter === 'function'")}
+          if (!map) return false;
+          map.setView({ center: new Microsoft.Maps.Location(${Number(lat)}, ${Number(lng)}), zoom: ${Number(zoom)}, animate: false });
+          return true;
+        } catch (e) { return false; }
+      })()`,
     parseUrl: (url) => {
       // Ex: https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16&style=h ou cp=48.8584%7E2.2945
       const decodedUrl = decodeURIComponent(url);
@@ -148,6 +194,26 @@ const PROVIDERS = [
       const t = layer === 'satellite' ? 'k' : 'm';
       return `https://maps.apple.com/?ll=${lat.toFixed(6)},${lng.toFixed(6)}&z=${z}&t=${t}`;
     },
+    // MapKit JS (API publique) : mapkit.maps[0].setRegionAnimated. L'emprise est calculée en
+    // Web Mercator (256 px × 2^zoom pour 360°) à partir de la taille réelle de la carte.
+    // Non vérifié sur maps.apple.com : si mapkit n'est pas exposé, repli sur l'URL.
+    applyViewScript: ({ lat, lng, zoom }) => `
+      (function() {
+        try {
+          const mk = window.mapkit;
+          if (!mk || !mk.maps || !mk.maps.length) return false;
+          const map = mk.maps[0];
+          const el = map.element || {};
+          const w = el.clientWidth || 800, h = el.clientHeight || 600;
+          const lngDelta = 360 * w / (256 * Math.pow(2, ${Number(zoom)}));
+          const latDelta = lngDelta * (h / w) * Math.cos(${Number(lat)} * Math.PI / 180);
+          map.setRegionAnimated(new mk.CoordinateRegion(
+            new mk.Coordinate(${Number(lat)}, ${Number(lng)}),
+            new mk.CoordinateSpan(latDelta, lngDelta)
+          ), false);
+          return true;
+        } catch (e) { return false; }
+      })()`,
     parseUrl: (url) => {
       const decodedUrl = decodeURIComponent(url);
       let lat = null, lng = null;
@@ -190,6 +256,17 @@ const PROVIDERS = [
       const l = layer === 'satellite' ? 'sat%2Cskl' : 'map';
       return `https://yandex.com/maps/?ll=${lng.toFixed(6)}%2C${lat.toFixed(6)}&z=${z}&l=${l}`;
     },
+    // Objet carte de type API Yandex 2.1 (setCenter([lat, lng], zoom) / getZoom / getCenter).
+    // Non vérifié sur yandex.com/maps : si aucun objet n'est exposé, repli sur l'URL.
+    applyViewScript: ({ lat, lng, zoom }) => `
+      (function() {
+        try {
+          ${findMapObjectSnippet("(o) => !!o && typeof o.setCenter === 'function' && typeof o.getZoom === 'function' && typeof o.getCenter === 'function'")}
+          if (!map) return false;
+          map.setCenter([${Number(lat)}, ${Number(lng)}], ${Number(zoom)}, { duration: 0 });
+          return true;
+        } catch (e) { return false; }
+      })()`,
     parseUrl: (url) => {
       const decodedUrl = decodeURIComponent(url);
       // Format Yandex : ll=longitude,latitude (ou ll=longitude%2Clatitude)

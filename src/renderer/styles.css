@@ -749,6 +749,26 @@ body, html {
   cursor: pointer;
 }
 
+/* Sélecteur de carte : visible seulement dans les modes Duo (F2), à la place du nom */
+.pane-provider-select {
+  display: none;
+}
+
+.views-container.layout-split-v .pane-provider-select,
+.views-container.layout-split-h .pane-provider-select {
+  display: inline-block;
+}
+
+.views-container.layout-split-v .pane-title-name,
+.views-container.layout-split-h .pane-title-name {
+  display: none;
+}
+
+.pane-provider-select option {
+  background: var(--bg-secondary);
+  color: var(--text-main);
+}
+
 .pane-actions {
   display: flex;
   align-items: center;

@@ -16,7 +16,7 @@ const state = {
   activeTabId: 'google',
   lastInteractedProvider: null,
   crosshairVisible: false,
-  activePanes: ['google', 'bing', 'apple', 'yandex'],
+  duoPanes: loadDuoPanes(), // cartes affichées dans les modes Duo (F2), dans l'ordre des emplacements
   logs: [],
   logFilter: 'all',
   autoScrollLogs: true,
@@ -59,6 +59,40 @@ const elements = {
   syncToast: document.getElementById('syncToast'),
   toastMessage: document.getElementById('toastMessage')
 };
+
+/* --------------------------------------------------------------------------
+   Choix des cartes en mode Duo (F2), mémorisé entre les sessions
+   -------------------------------------------------------------------------- */
+function loadDuoPanes() {
+  const fallback = ['google', 'bing'];
+  try {
+    const saved = JSON.parse(localStorage.getItem('multimap_duo_panes'));
+    const ids = PROVIDERS.map((p) => p.id);
+    if (Array.isArray(saved) && saved.length === 2 && saved[0] !== saved[1] && saved.every((id) => ids.includes(id))) {
+      return saved;
+    }
+  } catch (e) {}
+  return fallback;
+}
+
+function saveDuoPanes() {
+  try {
+    localStorage.setItem('multimap_duo_panes', JSON.stringify(state.duoPanes));
+  } catch (e) {}
+}
+
+// Affiche la carte newId à l'emplacement Duo occupé jusqu'ici par currentId (échange si déjà affichée)
+function assignDuoSlot(currentId, newId) {
+  if (currentId === newId) return;
+  const slot = state.duoPanes.indexOf(currentId);
+  if (slot < 0) return;
+  const otherSlot = state.duoPanes.indexOf(newId);
+  if (otherSlot >= 0) state.duoPanes[otherSlot] = currentId;
+  state.duoPanes[slot] = newId;
+  saveDuoPanes();
+  logEvent('system', 'DUO_SELECT', `Mode Duo : <strong>${state.duoPanes.join(' + ')}</strong>`);
+  updatePanesVisibility();
+}
 
 // Registre des WebViews créées : id -> DOMElement
 const webviews = new Map();
@@ -356,7 +390,10 @@ function buildPanes() {
     toolbar.innerHTML = `
       <div class="pane-title-group">
         <span>${p.icon}</span>
-        <strong>${p.name}</strong>
+        <strong class="pane-title-name">${p.name}</strong>
+        <select class="pane-provider-select" title="Choisir la carte affichée dans ce panneau">
+          ${PROVIDERS.map((o) => `<option value="${o.id}"${o.id === p.id ? ' selected' : ''}>${o.icon} ${o.name}</option>`).join('')}
+        </select>
       </div>
       <div class="pane-actions">
         <button class="pane-btn btn-pane-reload" title="Recharger cette carte">🔄</button>
@@ -398,6 +435,15 @@ function buildPanes() {
     // (pointerdown / wheel / keydown dans la carte). Un simple survol ne suffit plus (B6) ;
     // les événements souris au-dessus d'une <webview> ne remontent de toute façon pas au DOM hôte.
 
+    // Choix de la carte de ce panneau en mode Duo (le select revient sur ce panneau : c'est
+    // l'autre panneau qui prend sa place)
+    const providerSelect = toolbar.querySelector('.pane-provider-select');
+    providerSelect.addEventListener('change', () => {
+      const newId = providerSelect.value;
+      providerSelect.value = p.id;
+      assignDuoSlot(p.id, newId);
+    });
+
     // Boutons de toolbar du pane
     toolbar.querySelector('.btn-pane-reload').addEventListener('click', () => {
       wv.reload();
@@ -424,6 +470,7 @@ function attachWebviewEvents(wv, provider) {
     if (event.channel === 'user-interaction') {
       state.lastInteractedProvider = provider.id;
       pendingSync.delete(provider.id);
+      onGesturePhase(provider.id, event.args[0]);
     }
   });
 
@@ -453,10 +500,67 @@ function onGuestUrl(provider, url) {
   handleUrlChange(provider, url);
 }
 
+/* --------------------------------------------------------------------------
+   Cadence de synchronisation (P1)
+   - Cartes « directes » (applyViewScript qui a fonctionné, ex. Bing) : suivies en direct,
+     au plus toutes les LIVE_SYNC_MS, sans rechargement.
+   - Autres cartes (rechargement complet) : une seule fois par geste, quand la source est
+     stable depuis SETTLE_MS et que le bouton est relâché. Si le relâchement n'arrive pas
+     (souris relâchée hors de la carte), repli après HELD_FALLBACK_MS de stabilité.
+   -------------------------------------------------------------------------- */
+const SETTLE_MS = 300;
+const HELD_FALLBACK_MS = 1500;
+const LIVE_SYNC_MS = 100;
+
+const gestureActive = new Map(); // id -> bouton enfoncé dans cette carte
+const fastPathOk = new Map();    // id -> dernier résultat du chemin sans rechargement
+let syncDebounceTimer = null;
+let scheduledSyncSource = null;
+let liveSyncTimer = null;
+
+function onGesturePhase(providerId, phase) {
+  if (phase === 'down') {
+    gestureActive.set(providerId, true);
+  } else if (phase === 'up') {
+    gestureActive.set(providerId, false);
+    // Fin du glisser : la sync complète n'attend plus que la stabilisation (inertie)
+    if (scheduledSyncSource === providerId) scheduleSync(providerId);
+  }
+}
+
+function scheduleSync(sourceId) {
+  clearTimeout(syncDebounceTimer);
+  scheduledSyncSource = sourceId;
+  const delay = gestureActive.get(sourceId) ? HELD_FALLBACK_MS : SETTLE_MS;
+  syncDebounceTimer = setTimeout(() => {
+    scheduledSyncSource = null;
+    synchronizeViews(sourceId);
+  }, delay);
+  scheduleLiveSync(sourceId);
+}
+
+function scheduleLiveSync(sourceId) {
+  if (liveSyncTimer) return; // limitation de cadence
+  liveSyncTimer = setTimeout(() => {
+    liveSyncTimer = null;
+    const liveIds = PROVIDERS
+      .filter((p) => p.id !== sourceId && typeof p.applyViewScript === 'function' && fastPathOk.get(p.id) === true)
+      .map((p) => p.id);
+    if (liveIds.length > 0) synchronizeViews(sourceId, liveIds, { live: true });
+  }, LIVE_SYNC_MS);
+}
+
+function reportFastPath(provider, ok) {
+  if (fastPathOk.get(provider.id) === ok) return;
+  fastPathOk.set(provider.id, ok);
+  logEvent(provider.id, ok ? 'FAST_PATH_OK' : 'FAST_PATH_FAIL', ok
+    ? `<strong>${provider.name}</strong> : synchronisation sans rechargement active (suivi en direct).`
+    : `<strong>${provider.name}</strong> : objet carte introuvable dans la page, repli sur le rechargement.`);
+}
+
 /**
  * Traite le changement d'URL d'un fournisseur
  */
-let syncDebounceTimer = null;
 function handleUrlChange(sourceProvider, newUrl) {
   // 1. Ignorer pendant la phase de démarrage ou si la sync est désactivée
   if (isStartupGracePeriod || !state.isSyncActive) return;
@@ -521,19 +625,17 @@ function handleUrlChange(sourceProvider, newUrl) {
 
     updateCoordsUI();
 
-    // Régulation du déclenchement de la synchronisation vers les autres cartes
-    clearTimeout(syncDebounceTimer);
-    syncDebounceTimer = setTimeout(() => {
-      synchronizeViews(sourceProvider.id);
-    }, 120);
+    // Synchronisation des autres cartes : en direct pour les cartes directes, en fin de geste sinon
+    scheduleSync(sourceProvider.id);
   }
 }
 
 /**
  * Propage la position courante vers toutes les autres vues visibles.
- * Si onlyIds est fourni, ne cible que ces panneaux (resync au changement de disposition).
+ * Si onlyIds est fourni, ne cible que ces panneaux (resync au changement de disposition,
+ * suivi en direct). options.live : sync intermédiaire pendant un geste (ni log ni toast).
  */
-function synchronizeViews(sourceProviderId = null, onlyIds = null) {
+function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {}) {
   if (!state.isSyncActive) return;
 
   const targetProviders = PROVIDERS.filter((p) =>
@@ -548,7 +650,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null) {
   if (targetProviders.length === 0) return;
 
   const targets = targetProviders.map((p) => p.name).join(', ');
-  logEvent('sync', 'SYNC_DISPATCH', `Source <strong>${sourceProviderId || 'Globale'}</strong> → <span class="highlight">${targets}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${Math.round(state.zoom)})`);
+  if (!options.live) logEvent('sync', 'SYNC_DISPATCH', `Source <strong>${sourceProviderId || 'Globale'}</strong> → <span class="highlight">${targets}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${Math.round(state.zoom)})`);
 
   targetProviders.forEach((p) => {
     const wv = webviews.get(p.id);
@@ -557,9 +659,8 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null) {
     lastAppliedView.set(p.id, snapshotView());
     markPending(p.id); // les URL de cette carte sont ignorées jusqu'à l'écho attendu
 
-    // B4 : setView ne change pas le style de Bing. Si la couche a changé, passer par l'URL (style=h|r).
+    // Un changement de couche passe toujours par l'URL (les API in-page ne gèrent que centre/zoom, B4)
     const layerChanged = !previousView || previousView.layer !== state.layer;
-    const bingLayerChanged = p.id === 'bing' && layerChanged;
 
     // Google mémorise le mode satellite dans son stockage : le preload le purge avant un retour en Plan
     // (les messages IPC sont traités dans l'ordre, donc avant la navigation ci-dessous).
@@ -567,39 +668,25 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null) {
       try { wv.send('set-layer', state.layer); } catch (e) {}
     }
 
-    if (p.id !== 'bing' || bingLayerChanged) {
+    // P1 : chemin sans rechargement si le fournisseur en propose un, repli sur l'URL sinon
+    const script = !layerChanged && typeof p.applyViewScript === 'function'
+      ? p.applyViewScript({ lat: state.lat, lng: state.lng, zoom: Math.round(state.zoom) })
+      : null;
+
+    if (!script) {
       navigateWebview(wv, targetUrl);
     } else {
-      // Pour Bing Maps, tenter setView en premier (objet carte mis en cache dans window.__mmMap),
-      // puis update-url, avec repli sécurisé sur loadURL
-      wv.executeJavaScript(`
-        (function() {
-          try {
-            if (!(window.Microsoft && window.Microsoft.Maps)) return false;
-            const isMap = (o) => o && typeof o.setView === 'function' && typeof o.getCenter === 'function';
-            if (!isMap(window.__mmMap)) {
-              window.__mmMap = null;
-              for (const k in window) {
-                if (isMap(window[k])) { window.__mmMap = window[k]; break; }
-              }
-            }
-            if (!window.__mmMap) return false;
-            window.__mmMap.setView({
-              center: new Microsoft.Maps.Location(${state.lat}, ${state.lng}),
-              zoom: ${Math.round(state.zoom)},
-              animate: false
-            });
-            return true;
-          } catch(e) {}
-          return false;
-        })()
-      `).then((handled) => {
+      wv.executeJavaScript(script).then((handled) => {
+        reportFastPath(p, Boolean(handled));
         if (!handled) navigateWebview(wv, targetUrl);
-      }).catch(() => navigateWebview(wv, targetUrl));
+      }).catch(() => {
+        reportFastPath(p, false);
+        navigateWebview(wv, targetUrl);
+      });
     }
   });
 
-  if (!onlyIds) {
+  if (!onlyIds && !options.live) {
     showToast(`Synchronisé sur ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${Math.round(state.zoom)})`);
   }
 }
@@ -708,15 +795,20 @@ function updatePanesVisibility() {
       pane.classList.toggle('hidden-pane', pane.dataset.providerId !== state.activeTabId);
     });
   } else if (state.currentLayout === 'split-v' || state.currentLayout === 'split-h') {
-    // Affiche Google Maps et Bing Maps côte-à-côte
-    allPanes.forEach((pane, idx) => {
-      pane.classList.toggle('hidden-pane', idx >= 2);
+    // Affiche les deux cartes choisies, dans l'ordre de leurs emplacements (F2)
+    allPanes.forEach((pane) => {
+      const slot = state.duoPanes.indexOf(pane.dataset.providerId);
+      pane.classList.toggle('hidden-pane', slot < 0);
+      pane.style.order = slot < 0 ? '' : String(slot);
     });
   } else if (state.currentLayout === 'grid-4') {
     // Affiche les 4 cartes majeures (Google, Bing, Apple, Yandex)
     allPanes.forEach((pane, idx) => {
       pane.classList.toggle('hidden-pane', idx >= 4);
     });
+  }
+  if (state.currentLayout !== 'split-v' && state.currentLayout !== 'split-h') {
+    allPanes.forEach((pane) => { pane.style.order = ''; });
   }
 
   // B3 : les panneaux qui redeviennent visibles peuvent afficher une position périmée

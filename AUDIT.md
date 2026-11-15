@@ -16,8 +16,9 @@
 | 15/11/2026 | Electron 44.11.3 (GHSA-jr5w-w6x2-84p9) | `9406a11` |
 | 15/11/2026 | P2 (détection côté hôte uniquement), B5 (verrou par carte sur valeur attendue), B6 (maître = interaction réelle), Q5 partiel (géoloc preload, clic minimap), couche native Bing/Apple/Yandex | `eb9aaf3` |
 | 15/11/2026 | S2, S3, S4, S5, S6, B7, B8, B9 (coordonnées FR, sélecteurs Yandex), Q5 (IPC fenêtre, F12), Q8 (CSS), P4 (filtre webRequest) | `c7c002c` |
+| 15/11/2026 | F2 (choix des cartes en Duo), P1 étapes 1-2 (sync en fin de geste, applyViewScript par fournisseur, suivi en direct des cartes directes) | à venir |
 
-Prochaines étapes : P1 (sync sans rechargement), Q2/Q3, P3, D1.
+Prochaines étapes : valider les chemins directs Apple/Yandex (P1), Q2/Q3, P3, D1.
 
 ---
 
