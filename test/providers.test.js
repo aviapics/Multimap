@@ -163,3 +163,39 @@ describe('Yandex : formats d\'URL réels', () => {
       { lat: 55.755814, lng: 37.617635, zoom: 12.5 });
   });
 });
+
+describe('Couche explicite ou par défaut (layerExplicit)', () => {
+  test('getUrl porte toujours la couche, quel que soit le fournisseur', () => {
+    for (const p of PROVIDERS) {
+      for (const layer of ['map', 'satellite']) {
+        const parsed = p.parseUrl(p.getUrl(48.8584, 2.2945, 16, layer));
+        assert.equal(parsed.layerExplicit, true, `${p.id} / ${layer}`);
+        assert.equal(parsed.layer, layer, `${p.id} / ${layer}`);
+      }
+    }
+  });
+
+  test('Bing sans style= → couche non explicite', () => {
+    assert.equal(byId.bing.parseUrl('https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16').layerExplicit, false);
+  });
+
+  test('Apple sans t= → couche non explicite', () => {
+    assert.equal(byId.apple.parseUrl('https://maps.apple.com/?ll=48.8584,2.2945&z=16').layerExplicit, false);
+  });
+
+  test('Yandex sans l= → couche non explicite', () => {
+    assert.equal(byId.yandex.parseUrl('https://yandex.com/maps/?ll=2.2945%2C48.8584&z=16').layerExplicit, false);
+  });
+
+  test('Yandex : satellite reconnu quel que soit l\'ordre des calques (skl,sat)', () => {
+    const parsed = byId.yandex.parseUrl('https://yandex.com/maps/?ll=2.2945%2C48.8584&z=16&l=skl%2Csat');
+    assert.equal(parsed.layer, 'satellite');
+    assert.equal(parsed.layerExplicit, true);
+  });
+
+  test('Google : absence de !1e3 = Plan, considéré comme explicite', () => {
+    const parsed = byId.google.parseUrl('https://www.google.com/maps/@48.8584,2.2945,16z');
+    assert.equal(parsed.layer, 'map');
+    assert.equal(parsed.layerExplicit, true);
+  });
+});

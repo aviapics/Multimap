@@ -2,6 +2,9 @@
  * MultiMap Desktop — Définition des Fournisseurs Cartographiques
  * Chaque fournisseur définit ses templates d'URL, ses expressions régulières de parsing
  * et ses paramètres pour les vues Plan et Satellite.
+ *
+ * parseUrl renvoie { lat, lng, zoom, layer, layerExplicit } ; layerExplicit vaut false quand
+ * l'URL ne porte pas le paramètre de couche (la couche renvoyée n'est alors qu'une valeur par défaut).
  */
 
 const PROVIDERS = [
@@ -80,7 +83,8 @@ const PROVIDERS = [
           lat: clampedLat,
           lng: clampedLng,
           zoom: clampedZoom,
-          layer: isSat ? 'satellite' : 'map'
+          layer: isSat ? 'satellite' : 'map',
+          layerExplicit: true
         };
       }
 
@@ -93,7 +97,8 @@ const PROVIDERS = [
           lat: Math.max(-85.0511, Math.min(85.0511, rawLat)),
           lng: ((rawLng + 180) % 360 + 360) % 360 - 180,
           zoom: 16,
-          layer: isSat ? 'satellite' : 'map'
+          layer: isSat ? 'satellite' : 'map',
+          layerExplicit: true
         };
       }
 
@@ -126,7 +131,8 @@ const PROVIDERS = [
         lat: Math.max(-85.0511, Math.min(85.0511, rawLat)),
         lng: ((rawLng + 180) % 360 + 360) % 360 - 180,
         zoom: Math.max(2, Math.min(20, Math.round(rawZoom * 10) / 10)),
-        layer: styleMatch && (styleMatch[1] === 'a' || styleMatch[1] === 'h' || styleMatch[1] === 'b') ? 'satellite' : 'map'
+        layer: styleMatch && (styleMatch[1] === 'a' || styleMatch[1] === 'h' || styleMatch[1] === 'b') ? 'satellite' : 'map',
+        layerExplicit: Boolean(styleMatch)
       };
     }
   },
@@ -167,7 +173,8 @@ const PROVIDERS = [
         lat: Math.max(-85.0511, Math.min(85.0511, lat)),
         lng: ((lng + 180) % 360 + 360) % 360 - 180,
         zoom: zMatch ? parseFloat(zMatch[1]) : 16,
-        layer: tMatch && (tMatch[1] === 'k' || tMatch[1] === 'h') ? 'satellite' : 'map'
+        layer: tMatch && (tMatch[1] === 'k' || tMatch[1] === 'h') ? 'satellite' : 'map',
+        layerExplicit: Boolean(tMatch)
       };
     }
   },
@@ -193,12 +200,14 @@ const PROVIDERS = [
       if (isNaN(rawLng) || isNaN(rawLat)) return null;
 
       const zMatch = decodedUrl.match(/[?&]z=(\d+(?:\.\d+)?)/);
-      const isSat = decodedUrl.includes('l=sat');
+      const lMatch = decodedUrl.match(/[?&]l=([a-z,]+)/);
+      const isSat = Boolean(lMatch && lMatch[1].split(',').includes('sat'));
       return {
         lat: Math.max(-85.0511, Math.min(85.0511, rawLat)),
         lng: ((rawLng + 180) % 360 + 360) % 360 - 180,
         zoom: zMatch ? parseFloat(zMatch[1]) : 16,
-        layer: isSat ? 'satellite' : 'map'
+        layer: isSat ? 'satellite' : 'map',
+        layerExplicit: Boolean(lMatch)
       };
     }
   }

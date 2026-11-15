@@ -15,7 +15,6 @@ const state = {
   currentLayout: 'grid-4', // 'single' | 'split-v' | 'split-h' | 'grid-4'
   activeTabId: 'google',
   lastInteractedProvider: null,
-  isApplyingSync: false,
   crosshairVisible: false,
   activePanes: ['google', 'bing', 'apple', 'yandex'],
   logs: [],
@@ -80,16 +79,32 @@ function viewDiffersFromState(view) {
     || view.layer !== state.layer;
 }
 
-// Verrou anti-écho : un seul timer de libération, réarmé à chaque sync (évite qu'une sync
-// précédente libère le verrou en plein milieu de la suivante).
-let syncLockTimer = null;
-function acquireSyncLock(releaseAfterMs, releaseMessage) {
-  state.isApplyingSync = true;
-  clearTimeout(syncLockTimer);
-  syncLockTimer = setTimeout(() => {
-    state.isApplyingSync = false;
-    logEvent('sync', 'MUTEX_RELEASE', releaseMessage);
-  }, releaseAfterMs);
+/* --------------------------------------------------------------------------
+   Verrou anti-écho par carte, basé sur la valeur attendue (B5)
+   Quand on envoie une vue à une carte, elle passe « en attente » : tant que l'URL
+   qu'elle remonte ne correspond pas à la vue envoyée, on l'ignore (URL intermédiaires
+   pendant le rechargement). L'attente se termine dès que l'écho attendu arrive,
+   dès que l'utilisateur interagit avec cette carte, ou au bout de PENDING_TIMEOUT_MS.
+   -------------------------------------------------------------------------- */
+const PENDING_TIMEOUT_MS = 4000;
+const pendingSync = new Map(); // id -> { view, until }
+
+function markPending(providerId) {
+  const view = snapshotView();
+  view.zoom = Math.round(view.zoom); // getUrl arrondit le zoom : c'est ce que la carte affichera
+  pendingSync.set(providerId, { view, until: Date.now() + PENDING_TIMEOUT_MS });
+}
+
+// Une vue remontée correspond-elle (à quelques pixels près) à la vue attendue ?
+// La couche n'est pas comparée : certains sites réécrivent ou retirent ce paramètre.
+function matchesExpectedView(parsed, expected) {
+  const zoom = Math.min(parsed.zoom || expected.zoom, expected.zoom);
+  const coordTol = Math.max(0.0002, 360 / Math.pow(2, zoom + 6));
+  let lngDiff = Math.abs(parsed.lng - expected.lng);
+  if (lngDiff > 180) lngDiff = 360 - lngDiff;
+  return Math.abs(parsed.lat - expected.lat) <= coordTol
+    && lngDiff <= coordTol
+    && (!parsed.zoom || Math.abs(parsed.zoom - expected.zoom) <= 0.6);
 }
 
 // Signets préconfigurés
@@ -128,29 +143,22 @@ function init() {
     logEvent('system', 'STARTUP_READY', 'Période de stabilisation initiale terminée. Synchronisation active.');
   }, 2500);
 
-  // Polling natif régulier via Chromium getURL() pour capter les mouvements sur les vues actives
-  const lastPolledUrls = new Map();
+  // Filet de sécurité unique : polling hôte via getURL() (reflète aussi pushState/replaceState).
+  // Les événements did-navigate* restent la source principale (voir attachWebviewEvents).
   setInterval(() => {
-    if (isStartupGracePeriod || !state.isSyncActive || state.isApplyingSync) return;
+    if (isStartupGracePeriod || !state.isSyncActive) return;
 
     PROVIDERS.forEach((p) => {
-      // Ignorer les panneaux masqués en arrière-plan
       if (!isPaneVisible(p.id)) return;
-
       const wv = webviews.get(p.id);
       if (!wv || typeof wv.getURL !== 'function') return;
-
       try {
-        const currentUrl = wv.getURL();
-        if (currentUrl && currentUrl !== lastPolledUrls.get(p.id)) {
-          lastPolledUrls.set(p.id, currentUrl);
-          handleUrlChange(p, currentUrl);
-        }
+        onGuestUrl(p, wv.getURL());
       } catch (err) {}
     });
   }, 250);
 
-  logEvent('system', 'INIT', `MultiMap Desktop initialisé — Tandem par défaut Google & Bing Maps à Paris [${state.lat}, ${state.lng}].`);
+  logEvent('system', 'INIT', `MultiMap Desktop initialisé — grille 4 cartes à Paris [${state.lat}, ${state.lng}].`);
 }
 
 /* ==========================================================================
@@ -375,14 +383,9 @@ function buildPanes() {
 
     webviews.set(p.id, wv);
 
-    // Suivi de l'interaction utilisateur pour désigner le panneau actif (Maître)
-    const markAsActiveMaster = () => {
-      state.lastInteractedProvider = p.id;
-    };
-    pane.addEventListener('mouseenter', markAsActiveMaster);
-    pane.addEventListener('mousedown', markAsActiveMaster);
-    pane.addEventListener('pointerdown', markAsActiveMaster);
-    pane.addEventListener('wheel', markAsActiveMaster, { passive: true });
+    // Le panneau maître est désigné uniquement par l'IPC 'user-interaction' du preload invité
+    // (pointerdown / wheel / keydown dans la carte). Un simple survol ne suffit plus (B6) ;
+    // les événements souris au-dessus d'une <webview> ne remontent de toute façon pas au DOM hôte.
 
     // Boutons de toolbar du pane
     toolbar.querySelector('.btn-pane-reload').addEventListener('click', () => {
@@ -406,25 +409,23 @@ function buildPanes() {
    GESTION DES ÉVÉNEMENTS DES WEBVIEWS (SYNCHRONISATION)
    ========================================================================== */
 function attachWebviewEvents(wv, provider) {
-  // 1. Écoute des messages envoyés par le script webview-preload
+  // 1. Interaction réelle de l'utilisateur dans la carte : elle devient maître,
+  //    et une éventuelle attente d'écho sur cette carte est levée.
   wv.addEventListener('ipc-message', (event) => {
     if (event.channel === 'user-interaction') {
       state.lastInteractedProvider = provider.id;
-    }
-    if (event.channel === 'url-changed') {
-      const newUrl = event.args[0];
-      handleUrlChange(provider, newUrl);
+      pendingSync.delete(provider.id);
     }
   });
 
-  // 2. Écoute de la navigation interne (fallback si pushState n'est pas hooké)
+  // 2. Navigations internes (pushState / replaceState / hash) et navigations complètes.
+  //    Électron les émet nativement : plus besoin de hooker history dans la page.
   wv.addEventListener('did-navigate-in-page', (event) => {
-    handleUrlChange(provider, event.url);
+    if (event.isMainFrame === false) return;
+    onGuestUrl(provider, event.url);
   });
-
-  // 3. Écoute de la navigation générale du frame
   wv.addEventListener('did-navigate', (event) => {
-    handleUrlChange(provider, event.url);
+    onGuestUrl(provider, event.url);
   });
 
   wv.addEventListener('did-finish-load', () => {
@@ -433,23 +434,46 @@ function attachWebviewEvents(wv, provider) {
 }
 
 /**
+ * Point d'entrée unique des URL remontées par les webviews (événements + polling).
+ * Déduplique : une même URL n'est traitée qu'une fois par fournisseur.
+ */
+const lastSeenUrl = new Map();
+function onGuestUrl(provider, url) {
+  if (!url || url === lastSeenUrl.get(provider.id)) return;
+  lastSeenUrl.set(provider.id, url);
+  handleUrlChange(provider, url);
+}
+
+/**
  * Traite le changement d'URL d'un fournisseur
  */
 let syncDebounceTimer = null;
 function handleUrlChange(sourceProvider, newUrl) {
-  // 1. Ignorer pendant la phase de démarrage, si sync est désactivée ou si une sync est en cours
-  if (isStartupGracePeriod || !state.isSyncActive || state.isApplyingSync) return;
+  // 1. Ignorer pendant la phase de démarrage ou si la sync est désactivée
+  if (isStartupGracePeriod || !state.isSyncActive) return;
 
   // 2. Ignorer formellement tout changement venant d'un panneau masqué / en arrière-plan
   if (!isPaneVisible(sourceProvider.id)) return;
 
-  // 3. Si l'utilisateur est en train d'interagir activement avec un autre panneau, ignorer les échos du panneau suiveur
+  const parsed = sourceProvider.parseUrl(newUrl);
+  if (!parsed || isNaN(parsed.lat) || isNaN(parsed.lng)) return;
+
+  // 3. Carte en attente d'écho après une sync : l'écho attendu lève l'attente,
+  //    tout le reste (URL intermédiaires du rechargement) est ignoré jusqu'à expiration.
+  const pending = pendingSync.get(sourceProvider.id);
+  if (pending) {
+    if (matchesExpectedView(parsed, pending.view)) {
+      pendingSync.delete(sourceProvider.id);
+      return;
+    }
+    if (Date.now() < pending.until) return;
+    pendingSync.delete(sourceProvider.id);
+  }
+
+  // 4. Seule la carte avec laquelle l'utilisateur a interagi en dernier pilote les autres
   if (state.lastInteractedProvider && sourceProvider.id !== state.lastInteractedProvider) {
     return;
   }
-
-  const parsed = sourceProvider.parseUrl(newUrl);
-  if (!parsed || isNaN(parsed.lat) || isNaN(parsed.lng)) return;
 
   // Calculer l'écart avec les coordonnées courantes
   const latDiff = Math.abs(state.lat - parsed.lat);
@@ -462,19 +486,26 @@ function handleUrlChange(sourceProvider, newUrl) {
   const coordThreshold = Math.max(0.00005, 360 / Math.pow(2, state.zoom + 8));
   const zoomThreshold = 0.25;
 
-  if (latDiff > coordThreshold || lngDiff > coordThreshold || zoomDiff > zoomThreshold) {
-    const clampedLat = Math.max(-85.0511, Math.min(85.0511, parsed.lat));
-    const clampedLng = ((parsed.lng + 180) % 360 + 360) % 360 - 180;
-    const clampedZoom = Math.max(2, Math.min(20, parsed.zoom || state.zoom));
+  const moved = latDiff > coordThreshold || lngDiff > coordThreshold || zoomDiff > zoomThreshold;
 
-    state.lat = clampedLat;
-    state.lng = clampedLng;
-    state.zoom = Math.round(clampedZoom * 10) / 10;
+  // Bascule de couche depuis l'interface native d'une carte (ex : Satellite dans Bing, Apple, Yandex).
+  // Traitée même sans déplacement, mais seulement si l'URL porte explicitement le paramètre de couche.
+  const layerChanged = Boolean(parsed.layer) && parsed.layerExplicit !== false && parsed.layer !== state.layer;
 
-    logEvent(sourceProvider.id, 'MOUVEMENT', `Déplacement vers <span class="highlight">[${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}]</span> (Zoom ${state.zoom}) | Couche: <span class="badge-param">${parsed.layer || state.layer}</span>`);
+  if (moved || layerChanged) {
+    if (moved) {
+      const clampedLat = Math.max(-85.0511, Math.min(85.0511, parsed.lat));
+      const clampedLng = ((parsed.lng + 180) % 360 + 360) % 360 - 180;
+      const clampedZoom = Math.max(2, Math.min(20, parsed.zoom || state.zoom));
 
-    // Si la couche a changé (ex: l'utilisateur a cliqué sur Satellite directement dans Google Maps)
-    if (parsed.layer && parsed.layer !== state.layer) {
+      state.lat = clampedLat;
+      state.lng = clampedLng;
+      state.zoom = Math.round(clampedZoom * 10) / 10;
+
+      logEvent(sourceProvider.id, 'MOUVEMENT', `Déplacement vers <span class="highlight">[${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}]</span> (Zoom ${state.zoom}) | Couche: <span class="badge-param">${parsed.layer || state.layer}</span>`);
+    }
+
+    if (layerChanged) {
       logEvent(sourceProvider.id, 'LAYER_DETECT', `Bascule de couche détectée depuis l'interface native : ${parsed.layer}`);
       setGlobalLayer(parsed.layer, false);
     }
@@ -507,28 +538,29 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null) {
   if (sourceProviderId) lastAppliedView.set(sourceProviderId, snapshotView());
   if (targetProviders.length === 0) return;
 
-  // Verrouillage du Mutex pour bloquer les boucles de rétroaction
-  acquireSyncLock(400, 'Verrouillage anti-écho libéré.');
   const targets = targetProviders.map((p) => p.name).join(', ');
-
-  logEvent('sync', 'MUTEX_ACQUIRE', `Verrouillage anti-écho acquis. Source: <strong>${sourceProviderId || 'Globale'}</strong>`);
-  logEvent('sync', 'SYNC_DISPATCH', `Propagation vers <span class="highlight">${targets}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${Math.round(state.zoom)})`);
+  logEvent('sync', 'SYNC_DISPATCH', `Source <strong>${sourceProviderId || 'Globale'}</strong> → <span class="highlight">${targets}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${Math.round(state.zoom)})`);
 
   targetProviders.forEach((p) => {
     const wv = webviews.get(p.id);
     const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
     const previousView = lastAppliedView.get(p.id);
     lastAppliedView.set(p.id, snapshotView());
+    markPending(p.id); // les URL de cette carte sont ignorées jusqu'à l'écho attendu
 
     // B4 : setView ne change pas le style de Bing. Si la couche a changé, passer par l'URL (style=h|r).
-    const bingLayerChanged = p.id === 'bing' && (!previousView || previousView.layer !== state.layer);
-    if (bingLayerChanged) {
-      try {
-        wv.send('update-url', targetUrl);
-      } catch (e) {
-        if (wv.loadURL) wv.loadURL(targetUrl).catch(() => {});
-      }
-    } else if (p.id === 'bing') {
+    const layerChanged = !previousView || previousView.layer !== state.layer;
+    const bingLayerChanged = p.id === 'bing' && layerChanged;
+
+    // Google mémorise le mode satellite dans son stockage : le preload le purge avant un retour en Plan
+    // (les messages IPC sont traités dans l'ordre, donc avant la navigation ci-dessous).
+    if (p.id === 'google' && layerChanged) {
+      try { wv.send('set-layer', state.layer); } catch (e) {}
+    }
+
+    if (p.id !== 'bing' || bingLayerChanged) {
+      navigateWebview(wv, targetUrl);
+    } else {
       // Pour Bing Maps, tenter setView en premier (objet carte mis en cache dans window.__mmMap),
       // puis update-url, avec repli sécurisé sur loadURL
       wv.executeJavaScript(`
@@ -553,38 +585,26 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null) {
           return false;
         })()
       `).then((handled) => {
-        if (!handled) {
-          try {
-            wv.send('update-url', targetUrl);
-          } catch (e) {
-            if (wv.loadURL) {
-              wv.loadURL(targetUrl).catch(() => {});
-            }
-          }
-        }
-      }).catch(() => {
-        try {
-          wv.send('update-url', targetUrl);
-        } catch (e) {
-          if (wv.loadURL) {
-            wv.loadURL(targetUrl).catch(() => {});
-          }
-        }
-      });
-    } else {
-      try {
-        // Envoyer un message IPC au preload pour navigation fluide
-        wv.send('update-url', targetUrl);
-      } catch (err) {
-        if (wv.loadURL) {
-          wv.loadURL(targetUrl).catch(() => {});
-        }
-      }
+        if (!handled) navigateWebview(wv, targetUrl);
+      }).catch(() => navigateWebview(wv, targetUrl));
     }
   });
 
   if (!onlyIds) {
     showToast(`Synchronisé sur ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${Math.round(state.zoom)})`);
+  }
+}
+
+// Navigation d'une webview vers une URL : via le preload invité, avec repli sur loadURL
+function navigateWebview(wv, url) {
+  try {
+    wv.send('update-url', url);
+  } catch (e) {
+    if (wv.loadURL) {
+      wv.loadURL(url).catch(() => {});
+    } else {
+      wv.src = url;
+    }
   }
 }
 
@@ -606,14 +626,15 @@ function setGlobalLayer(newLayer, triggerSync = true) {
   logEvent('sync', 'LAYER_SWITCH', `Bascule globale vers le mode <span class="highlight">${newLayer === 'satellite' ? 'IMAGERIE SATELLITE' : 'PLAN VECTORIEL'}</span>`);
 
   if (triggerSync) {
-    acquireSyncLock(600, 'Verrouillage calque libéré.');
     PROVIDERS.forEach((p) => {
       const wv = webviews.get(p.id);
       if (!wv) return;
       const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
       lastAppliedView.set(p.id, snapshotView());
+      markPending(p.id);
 
       if (p.id === 'google') {
+        // Le preload purge le stockage Google (mémorisation du mode satellite), puis rechargement complet
         try {
           wv.send('set-layer', newLayer);
         } catch (e) {}
@@ -625,22 +646,8 @@ function setGlobalLayer(newLayer, triggerSync = true) {
             wv.src = targetUrl;
           }
         }, 120);
-      } else if (p.id === 'bing') {
-        try {
-          wv.send('update-url', targetUrl);
-        } catch (e) {
-          if (wv.loadURL) {
-            wv.loadURL(targetUrl).catch(() => {});
-          } else {
-            wv.src = targetUrl;
-          }
-        }
       } else {
-        try {
-          wv.send('update-url', targetUrl);
-        } catch (e) {
-          wv.src = targetUrl;
-        }
+        navigateWebview(wv, targetUrl);
       }
     });
 

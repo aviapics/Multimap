@@ -7,6 +7,18 @@
 
 ---
 
+## Suivi des corrections
+
+| Date | Points traités | Commit |
+|---|---|---|
+| 15/11/2026 | Q1 (git), S1, B1, B2 (+ suppression de favori), B3, B5 partiel (timer unique) | `4a32a02` |
+| 15/11/2026 | B4, Q4 (36 tests `node:test`), Q7 | `6832f4c` |
+| 15/11/2026 | P2 (détection côté hôte uniquement), B5 (verrou par carte sur valeur attendue), B6 (maître = interaction réelle), Q5 partiel (géoloc preload, clic minimap) | à venir |
+
+Prochaines étapes : P1 (sync sans rechargement), S2–S4, B7–B9, Q2/Q3.
+
+---
+
 ## Synthèse
 
 L'application est fonctionnelle dans son principe et le code est lisible, bien commenté et cohérent (un seul état central, des providers isolés dans `providers.js`). Les faiblesses principales :

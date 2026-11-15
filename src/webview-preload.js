@@ -1,165 +1,33 @@
 /**
  * MultiMap Desktop — Guest WebView Preload Script
- * Ce script est injecté dans chaque instance cartographique (Google, Bing, Cartes.app, Apple, etc.).
- * Il surveille les modifications d'URL provoquées par les interactions utilisateur (glisser, zoomer),
- * supprime automatiquement les bannières de cookies (RGPD) et applique la synchronisation.
+ * Ce script est injecté dans chaque instance cartographique (Google, Bing, Apple, Yandex).
+ * Il signale les interactions utilisateur à l'hôte (désignation de la carte maître), applique les navigations
+ * demandées par l'hôte et supprime automatiquement les bannières de cookies (RGPD).
  */
 
 const { ipcRenderer } = require('electron');
 
-let lastUrl = window.location.href;
-let isApplyingSync = false;
+// URL au chargement : sert à détecter une restauration non désirée du mode satellite par Google
+const initialUrl = window.location.href;
 
-function notifyHostOfUrl(newUrl) {
-  if (isApplyingSync) return;
-  if (!newUrl || newUrl === lastUrl) return;
-  lastUrl = newUrl;
-  ipcRenderer.sendToHost('url-changed', newUrl);
-}
-
-// Neutralisation de la géolocalisation au niveau du contexte Preload
-try {
-  if (navigator.geolocation) {
-    const denied = { code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 };
-    navigator.geolocation.getCurrentPosition = function(s, e) {
-      if (typeof e === 'function') setTimeout(() => e(denied), 0);
-    };
-    navigator.geolocation.watchPosition = function(s, e) {
-      if (typeof e === 'function') setTimeout(() => e(denied), 0);
-      return 0;
-    };
-    navigator.geolocation.clearWatch = function() {};
-  }
-} catch (e) {}
-
-// ============================================================================
-// INJECTION DU HOOK DANS LE MONDE PRINCIPAL DU SITE (MAIN WORLD)
-// Essentiel : sous Electron contextIsolation, monkey-patcher history dans le
-// preload ne capte pas les appels faits par les scripts internes de Google Maps.
-// Injecter une balise <script> permet d'intercepter les appels du site lui-même !
-// ============================================================================
-function injectHistoryHookIntoMainWorld() {
-  try {
-    const script = document.createElement('script');
-    script.textContent = `
-      (function() {
-        if (window.__multimap_hook_installed) return;
-        window.__multimap_hook_installed = true;
-
-        // Neutralisation de la géolocalisation dans le monde principal
-        try {
-          if (navigator.geolocation) {
-            const denied = { code: 1, message: 'User denied Geolocation', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 };
-            navigator.geolocation.getCurrentPosition = function(s, e) {
-              if (typeof e === 'function') setTimeout(() => e(denied), 0);
-            };
-            navigator.geolocation.watchPosition = function(s, e) {
-              if (typeof e === 'function') setTimeout(() => e(denied), 0);
-              return 0;
-            };
-            navigator.geolocation.clearWatch = function() {};
-          }
-        } catch(e) {}
-
-        function emitUrl() {
-          window.postMessage({ type: 'multimap-url-change', url: window.location.href }, '*');
-        }
-
-        const origReplace = history.replaceState;
-        history.replaceState = function(...args) {
-          const res = origReplace.apply(this, args);
-          emitUrl();
-          return res;
-        };
-
-        const origPush = history.pushState;
-        history.pushState = function(...args) {
-          const res = origPush.apply(this, args);
-          emitUrl();
-          return res;
-        };
-
-        window.addEventListener('hashchange', emitUrl);
-        window.addEventListener('popstate', emitUrl);
-      })();
-    `;
-    (document.head || document.documentElement).appendChild(script);
-    script.remove();
-  } catch (e) {
-    console.error('[MultiMap Guest] Erreur injection hook:', e);
-  }
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', injectHistoryHookIntoMainWorld);
-} else {
-  injectHistoryHookIntoMainWorld();
-}
-
-// Écoute des messages émis par le hook injecté dans le monde principal
-window.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'multimap-url-change') {
-    notifyHostOfUrl(event.data.url);
-  }
-});
-
-// Hook de secours dans le contexte preload
-const originalReplaceState = history.replaceState;
-history.replaceState = function (...args) {
-  const result = originalReplaceState.apply(this, args);
-  notifyHostOfUrl(window.location.href);
-  return result;
-};
-
-const originalPushState = history.pushState;
-history.pushState = function (...args) {
-  const result = originalPushState.apply(this, args);
-  notifyHostOfUrl(window.location.href);
-  return result;
-};
-
-window.addEventListener('hashchange', () => notifyHostOfUrl(window.location.href));
-window.addEventListener('popstate', () => notifyHostOfUrl(window.location.href));
-
-// Polling régulier de sécurité (garantit la capture même si aucun événement n'est déclenché)
-setInterval(() => {
-  if (window.location.href !== lastUrl && !isApplyingSync) {
-    notifyHostOfUrl(window.location.href);
-  }
-}, 200);
-
-// Écoute des fins d'interactions souris et clavier
-function scheduleUrlCheck(delay = 100) {
-  setTimeout(() => {
-    notifyHostOfUrl(window.location.href);
-  }, delay);
-}
-
-window.addEventListener('mousedown', () => {
+/* ==========================================================================
+   SIGNALEMENT DES INTERACTIONS UTILISATEUR
+   La détection des changements d'URL est faite côté hôte (événements did-navigate*
+   + polling getURL()). Le preload signale seulement les interactions réelles, qui
+   désignent la carte « maître » et lèvent l'attente d'écho sur cette carte.
+   (Plus de hook history / script injecté / polling : redondants, et le script inline
+   était probablement bloqué par la CSP de Google Maps.)
+   ========================================================================== */
+function signalUserInteraction() {
   ipcRenderer.sendToHost('user-interaction');
-});
+}
 
-window.addEventListener('pointerdown', () => {
-  ipcRenderer.sendToHost('user-interaction');
-});
-
-window.addEventListener('mouseup', () => {
-  scheduleUrlCheck(100);
-  scheduleUrlCheck(350);
-  scheduleUrlCheck(700);
-});
-
-window.addEventListener('pointerup', () => {
-  scheduleUrlCheck(100);
-  scheduleUrlCheck(350);
-  scheduleUrlCheck(700);
-});
-
-window.addEventListener('wheel', () => {
-  ipcRenderer.sendToHost('user-interaction');
-  scheduleUrlCheck(150);
-  scheduleUrlCheck(450);
-}, { passive: true });
+window.addEventListener('pointerdown', signalUserInteraction, { capture: true, passive: true });
+window.addEventListener('wheel', signalUserInteraction, { capture: true, passive: true });
+window.addEventListener('keydown', (e) => {
+  // Seules les touches qui déplacent la carte (flèches, +/-, PageUp/Down) comptent
+  if (/^(Arrow|Page)|^[+=-]$/.test(e.key)) signalUserInteraction();
+}, { capture: true, passive: true });
 
 /* ==========================================================================
    AUTO-ACCEPTATION / FERMETURE DES BANNIÈRES COOKIES & RGPD
@@ -304,7 +172,7 @@ if (window.location.hostname.includes('google')) {
   window.addEventListener('load', () => {
     setTimeout(() => {
       const isSatellite = window.location.href.includes('!1e3') || window.location.href.includes('t=k');
-      if (isSatellite && !lastUrl.includes('!1e3') && !lastUrl.includes('t=k')) {
+      if (isSatellite && !initialUrl.includes('!1e3') && !initialUrl.includes('t=k')) {
         try {
           localStorage.clear();
           sessionStorage.clear();
@@ -319,23 +187,19 @@ if (window.location.hostname.includes('google')) {
    GESTION DES COMMANDES HÔTE
    ========================================================================== */
 ipcRenderer.on('set-layer', (event, targetLayer) => {
+  // Google mémorise le mode satellite dans son stockage local : on le purge avant le retour en Plan.
+  // (Le clic DOM sur la minimap a été retiré : le rechargement par URL fait le travail, et le clic
+  // pouvait inverser la couche à tort.)
   if (targetLayer === 'map') {
     try {
       localStorage.clear();
       sessionStorage.clear();
     } catch(e) {}
   }
-  tryToggleGoogleLayerDom(targetLayer);
-});
-
-ipcRenderer.on('set-applying-sync', (event, value) => {
-  isApplyingSync = Boolean(value);
 });
 
 ipcRenderer.on('update-url', (event, newUrl) => {
   if (window.location.href === newUrl) return;
-  isApplyingSync = true;
-  lastUrl = newUrl;
 
   try {
     const currentBase = window.location.href.split('#')[0];
@@ -349,8 +213,4 @@ ipcRenderer.on('update-url', (event, newUrl) => {
   } catch (err) {
     console.error('[MultiMap Guest] Erreur lors de la navigation:', err);
   }
-
-  setTimeout(() => {
-    isApplyingSync = false;
-  }, 400);
 });
