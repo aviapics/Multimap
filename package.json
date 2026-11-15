@@ -16,5 +16,8 @@
   "type": "commonjs",
   "devDependencies": {
     "electron": "^44.8.0"
+  },
+  "dependencies": {
+    "leaflet": "1.9.4"
   }
 }

@@ -48,6 +48,42 @@ function findMapObjectSnippet(predicate) {
     }`;
 }
 
+/* --------------------------------------------------------------------------
+   Fonds de carte affichés par notre propre page locale (src/tiles/index.html, Leaflet) :
+   IGN Géoplateforme et Esri. Position dans le fragment : #map=zoom/lat/lng&layer=map|satellite
+   -------------------------------------------------------------------------- */
+// Adresse absolue de la page locale, résolue depuis l'interface (src/renderer/index.html).
+// Hors navigateur (tests), une adresse fictive suffit : seul le fragment est lu.
+const TILE_PAGE_URL = (typeof location !== 'undefined' && location.protocol === 'file:')
+  ? new URL('../tiles/index.html', location.href).href
+  : 'file:///multimap/src/tiles/index.html';
+
+function tilePageUrl(source, lat, lng, zoom, layer) {
+  const z = Geo.urlZoomFine(zoom);
+  return `${TILE_PAGE_URL}?source=${source}#map=${z}/${lat.toFixed(6)}/${lng.toFixed(6)}&layer=${layer === 'satellite' ? 'satellite' : 'map'}`;
+}
+
+function parseTilePageUrl(url) {
+  const m = String(url).match(/#map=(\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)(?:&layer=(map|satellite))?/);
+  if (!m) return null;
+  return {
+    ...Geo.normalizeView({ lat: parseFloat(m[2]), lng: parseFloat(m[3]), zoom: parseFloat(m[1]) }),
+    layer: m[4] === 'satellite' ? 'satellite' : 'map',
+    layerExplicit: Boolean(m[4])
+  };
+}
+
+// Déplacement direct de la carte Leaflet de la page locale (sans animation)
+const tilePageApplyView = ({ lat, lng, zoom }) => `
+  (function() {
+    try {
+      const m = window.__mmMap;
+      if (!m || typeof m.setView !== 'function') return false;
+      m.setView([${Number(lat)}, ${Number(lng)}], ${Number(zoom)}, { animate: false });
+      return true;
+    } catch (e) { return false; }
+  })()`;
+
 const PROVIDERS = [
   {
     id: 'google',
@@ -396,6 +432,35 @@ const PROVIDERS = [
         layerExplicit: false
       };
     }
+  },
+  {
+    // IGN Géoplateforme (données ouvertes, sans clé) : Plan IGN v2 ; Satellite = orthophotographies.
+    // Le Géoportail ne met pas son URL à jour : on affiche directement les tuiles (page locale).
+    id: 'ign',
+    name: 'IGN',
+    icon: '📐',
+    color: '#2E7D32',
+    badge: 'IGN',
+    localPage: true,
+    fractionalZoom: true,
+    defaultUrl: tilePageUrl('ign', 48.8584, 2.2945, 16, 'map'),
+    getUrl: (lat, lng, zoom, layer) => tilePageUrl('ign', lat, lng, zoom, layer),
+    parseUrl: parseTilePageUrl,
+    applyViewScript: tilePageApplyView
+  },
+  {
+    // Esri : World Street Map ; Satellite = World Imagery (« Powered by Esri », attribution affichée).
+    id: 'esri',
+    name: 'Esri',
+    icon: '🌐',
+    color: '#0079C1',
+    badge: 'Esri',
+    localPage: true,
+    fractionalZoom: true,
+    defaultUrl: tilePageUrl('esri', 48.8584, 2.2945, 16, 'map'),
+    getUrl: (lat, lng, zoom, layer) => tilePageUrl('esri', lat, lng, zoom, layer),
+    parseUrl: parseTilePageUrl,
+    applyViewScript: tilePageApplyView
   }
 ];
 

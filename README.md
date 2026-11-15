@@ -1,6 +1,6 @@
 # 🧭 MultiMap Desktop — Windows
 
-Application de bureau (Electron) qui affiche et synchronise simultanément **Google Maps**, **Bing Maps**, **Apple Plans**, **Yandex Maps** et **OpenStreetMap**, pour comparer les fournisseurs au même endroit, à la même échelle.
+Application de bureau (Electron) qui affiche et synchronise simultanément **Google Maps**, **Bing Maps**, **Apple Plans**, **Yandex Maps**, **OpenStreetMap**, ainsi que les fonds **IGN** (Géoplateforme) et **Esri**, pour comparer les fournisseurs au même endroit, à la même échelle.
 
 ![MultiMap Icon](./src/icon.png)
 
@@ -9,7 +9,7 @@ Application de bureau (Electron) qui affiche et synchronise simultanément **Goo
 ## 🚀 Fonctionnalités
 
 - **Synchronisation position + zoom** : déplacez ou zoomez sur n'importe quelle carte, les autres suivent.
-  - Bing et Apple sont déplacés **sans rechargement** (API de la page : MapLibre GL pour Bing, MapKit JS pour Apple), OpenStreetMap aussi (position dans le fragment `#map=` de l'URL).
+  - Bing et Apple sont déplacés **sans rechargement** (API de la page : MapLibre GL pour Bing, MapKit JS pour Apple), OpenStreetMap aussi (position dans le fragment `#map=` de l'URL), ainsi que IGN et Esri (affichés par une page de carte locale, voir ci-dessous).
   - Zoom décimal conservé (16.5) pour les cartes qui l'acceptent.
   - 🔓 / 🔒 dans la barre d'un panneau : **désynchroniser temporairement** une carte ; elle se recale au déverrouillage.
   - Google et Yandex sont rechargés **une seule fois par geste**, au relâchement de la souris.
@@ -17,7 +17,7 @@ Application de bureau (Electron) qui affiche et synchronise simultanément **Goo
 - **Dispositions** :
   - 📑 **Onglets** (une carte à la fois) — cliquer un onglet en mode grille bascule sur cette carte
   - ▥ / ▤ **Duo vertical / horizontal** — choix des deux cartes affichées via le menu de chaque panneau (mémorisé)
-  - ⊞ **Grille 2×2** — 4 cartes au choix parmi 5, via le menu de chaque panneau (mémorisé)
+  - ⊞ **Grille 2×2** — 4 cartes au choix parmi 7, via le menu de chaque panneau (mémorisé)
   - Une carte qui redevient visible est automatiquement recalée sur la position courante.
 - **Recherche** d'adresses et de lieux via OpenStreetMap Nominatim : suggestions automatiques, navigation au clavier (↑ ↓ Entrée Échap), au plus 1 requête/s conformément à la politique d'usage de Nominatim.
 - **Saisie directe de coordonnées** : `48.8584, 2.2945`, `48.8584 2.2945`, ou au format français `48,8584 2,2945` / `48,8584; 2,2945`.
@@ -37,7 +37,7 @@ Actifs même quand le focus est dans une carte.
 |---|---|
 | Ctrl+K | Recherche |
 | Ctrl+L | Console d'événements |
-| Ctrl+1 … Ctrl+5 | Afficher Google / Bing / Apple / Yandex / OpenStreetMap |
+| Ctrl+1 … Ctrl+7 | Afficher Google / Bing / Apple / Yandex / OpenStreetMap / IGN / Esri |
 | F11 / Échap | Plein écran (barres masquées) / quitter |
 | F12 | DevTools de la carte qui a le focus (ou de l'interface) |
 
@@ -91,6 +91,7 @@ Multimap/
 │   ├── webview-preload.js  # Preload des cartes : signalement des interactions, navigations demandées
 │   │                       # par l'hôte, capture de l'instance MapLibre (Bing)
 │   ├── geo.js              # Normalisation commune (latitude, longitude, zoom)
+│   ├── tiles/              # Page de carte locale (Leaflet) pour les fonds IGN et Esri
 │   ├── providers.js        # Un objet par fournisseur : getUrl / parseUrl / applyViewScript,
 │   │                       # sélecteurs de consentement, CSS injectée
 │   └── renderer/
@@ -117,3 +118,14 @@ Ajouter un objet dans `PROVIDERS` (`src/providers.js`) avec au minimum `id`, `na
 | **Apple Plans** | `t=k` (ou h) | `ll=lat,lng&z=zoom` | MapKit `setRegionAnimated` |
 | **Yandex Maps** | `l=sat,skl` | `ll=lng,lat` *(inversé)* `&z=zoom` | — |
 | **OpenStreetMap** | — | `#map=zoom/lat/lng` | Fragment d'URL |
+| **IGN** | Orthophotographies | page locale `#map=zoom/lat/lng&layer=` | Leaflet `setView` |
+| **Esri** | World Imagery | page locale `#map=zoom/lat/lng&layer=` | Leaflet `setView` |
+
+### Fonds IGN et Esri (page de carte locale)
+
+Le Géoportail ne met pas son URL à jour pendant la navigation : plutôt que d'afficher les sites, l'app affiche directement leurs **tuiles** dans sa propre page ([src/tiles/](src/tiles/), avec [Leaflet](https://leafletjs.com)). Synchronisation parfaite et sans rechargement, sans bandeau ni volet, mais sans l'interface des sites.
+
+| Fond | Plan | Satellite | Conditions |
+| :--- | :--- | :--- | :--- |
+| IGN Géoplateforme | Plan IGN v2 | Orthophotographies | Données ouvertes (Licence Ouverte), sans clé, zoom natif jusqu'à 19 |
+| Esri | World Street Map | World Imagery | Conditions d'utilisation Esri (Master License Agreement), attribution « Powered by Esri » affichée |

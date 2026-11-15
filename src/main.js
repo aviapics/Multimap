@@ -7,6 +7,7 @@
 
 const { app, BrowserWindow, session, ipcMain, Menu, shell, clipboard, net } = require('electron');
 const path = require('path');
+const { fileURLToPath } = require('url');
 
 // Nom de l'application et dossier de données dédié
 app.setName('MultiMap');
@@ -39,6 +40,8 @@ if (!process.argv.includes('--mm-verbose')) {
 let mainWindow = null;
 
 const WEBVIEW_PRELOAD = path.join(__dirname, 'webview-preload.js');
+// Seule page locale autorisée dans une carte : les fonds IGN / Esri (src/tiles/index.html)
+const TILE_PAGE = path.join(__dirname, 'tiles', 'index.html');
 
 // User-Agent Chrome cohérent avec le Chromium réellement embarqué (sans le jeton « Electron/x.y »).
 // Un UA figé sur une ancienne version est un signal de bot classique (captchas, « navigateur non supporté »).
@@ -56,6 +59,19 @@ const USER_AGENT = buildUserAgent();
 // Cookie de consentement Google « SOCS » (refus/acceptation enregistré), daté du 09/07/2024
 // (gws_20240709). Google peut l'invalider : la redirection consent.google.com → continue sert de repli.
 const GOOGLE_SOCS_COOKIE = 'CAISHAgBEhJnd3NfMjAyNDA3MDktMF9SQzIaAmZyIAEaBgiA_5qwBg';
+
+// Adresse autorisée pour une carte : https, ou exactement notre page de fonds de carte locale
+function isAllowedWebviewSrc(src) {
+  if (isHttpsUrl(src)) return true;
+  try {
+    const u = new URL(src);
+    if (u.protocol !== 'file:') return false;
+    const file = path.normalize(fileURLToPath(u));
+    return file.toLowerCase() === path.normalize(TILE_PAGE).toLowerCase();
+  } catch (e) {
+    return false;
+  }
+}
 
 function isHttpsUrl(url) {
   try {
@@ -200,7 +216,7 @@ function createWindow() {
     webPreferences.nodeIntegrationInSubFrames = false;
     webPreferences.contextIsolation = true;
 
-    if (!isHttpsUrl(params.src)) {
+    if (!isAllowedWebviewSrc(params.src)) {
       event.preventDefault();
     }
   });
