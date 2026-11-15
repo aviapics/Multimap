@@ -67,6 +67,13 @@ describe('Page de carte locale (tiles.js)', () => {
     assert.match(page.added[0], /World_Imagery\/MapServer\/tile\/\{z\}\/\{y\}\/\{x\}/);
   });
 
+  test('Sentinel-2 : mosaïque EOX en Plan comme en Satellite', () => {
+    const plan = runTilePage(byId.sentinel2.getUrl(48.8584, 2.2945, 13, 'map'));
+    const sat = runTilePage(byId.sentinel2.getUrl(48.8584, 2.2945, 13, 'satellite'));
+    assert.match(plan.added[0], /tiles\.maps\.eox\.at\/wmts\/1\.0\.0\/s2cloudless-\d{4}_3857\//);
+    assert.equal(plan.added[0], sat.added[0]);
+  });
+
   test('source inconnue → IGN par défaut', () => {
     const page = runTilePage('file:///x/tiles/index.html?source=pirate#map=10/1/2&layer=map');
     assert.match(page.added[0], /data\.geopf\.fr/);

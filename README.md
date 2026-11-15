@@ -1,6 +1,6 @@
 # 🧭 MultiMap Desktop — Windows
 
-Application de bureau (Electron) qui affiche et synchronise simultanément **Google Maps**, **Bing Maps**, **Apple Plans**, **Yandex Maps**, **OpenStreetMap**, ainsi que les fonds **IGN** (Géoplateforme) et **Esri**, pour comparer les fournisseurs au même endroit, à la même échelle.
+Application de bureau (Electron) qui affiche et synchronise simultanément **Google Maps**, **Bing Maps**, **Apple Plans**, **Yandex Maps**, **OpenStreetMap**, ainsi que les fonds **IGN** (Géoplateforme), **Esri** et **Sentinel-2**, pour comparer les fournisseurs au même endroit, à la même échelle.
 
 ![MultiMap Icon](./src/icon.png)
 
@@ -17,7 +17,7 @@ Application de bureau (Electron) qui affiche et synchronise simultanément **Goo
 - **Dispositions** :
   - 📑 **Onglets** (une carte à la fois) — cliquer un onglet en mode grille bascule sur cette carte
   - ▥ / ▤ **Duo vertical / horizontal** — choix des deux cartes affichées via le menu de chaque panneau (mémorisé)
-  - ⊞ **Grille 2×2** — 4 cartes au choix parmi 7, via le menu de chaque panneau (mémorisé)
+  - ⊞ **Grille 2×2** — 4 cartes au choix parmi 8, via le menu de chaque panneau (mémorisé)
   - Une carte qui redevient visible est automatiquement recalée sur la position courante.
 - **Recherche** d'adresses et de lieux via OpenStreetMap Nominatim : suggestions automatiques, navigation au clavier (↑ ↓ Entrée Échap), au plus 1 requête/s conformément à la politique d'usage de Nominatim.
 - **Saisie directe de coordonnées** : `48.8584, 2.2945`, `48.8584 2.2945`, ou au format français `48,8584 2,2945` / `48,8584; 2,2945`.
@@ -37,7 +37,7 @@ Actifs même quand le focus est dans une carte.
 |---|---|
 | Ctrl+K | Recherche |
 | Ctrl+L | Console d'événements |
-| Ctrl+1 … Ctrl+7 | Afficher Google / Bing / Apple / Yandex / OpenStreetMap / IGN / Esri |
+| Ctrl+1 … Ctrl+8 | Afficher Google / Bing / Apple / Yandex / OpenStreetMap / IGN / Esri / Sentinel-2 |
 | F11 / Échap | Plein écran (barres masquées) / quitter |
 | F12 | DevTools de la carte qui a le focus (ou de l'interface) |
 
@@ -120,6 +120,7 @@ Ajouter un objet dans `PROVIDERS` (`src/providers.js`) avec au minimum `id`, `na
 | **OpenStreetMap** | — | `#map=zoom/lat/lng` | Fragment d'URL |
 | **IGN** | Orthophotographies | page locale `#map=zoom/lat/lng&layer=` | Leaflet `setView` |
 | **Esri** | World Imagery | page locale `#map=zoom/lat/lng&layer=` | Leaflet `setView` |
+| **Sentinel-2** | Imagerie seule | page locale `#map=zoom/lat/lng&layer=` | Leaflet `setView` |
 
 ### Fonds IGN et Esri (page de carte locale)
 
@@ -129,3 +130,4 @@ Le Géoportail ne met pas son URL à jour pendant la navigation : plutôt que d'
 | :--- | :--- | :--- | :--- |
 | IGN Géoplateforme | Plan IGN v2 | Orthophotographies | Données ouvertes (Licence Ouverte), sans clé, zoom natif jusqu'à 19 |
 | Esri | World Street Map | World Imagery | Conditions d'utilisation Esri (Master License Agreement), attribution « Powered by Esri » affichée |
+| Sentinel-2 cloudless (EOX) | — (imagerie seule) | Mosaïque annuelle sans nuages, ~10 m, millésime 2025 | CC BY-NC-SA 4.0 (usage non commercial), données Copernicus |

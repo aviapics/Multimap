@@ -712,6 +712,67 @@ function applyGuestCustomizations(wv, provider) {
   }
 }
 
+/* --------------------------------------------------------------------------
+   Zoom décimal (F9) : seulement si TOUTES les cartes visibles savent l'afficher
+   -------------------------------------------------------------------------- */
+// fractionalZoom peut dépendre de la couche (Google : décimal en Plan, entier en Satellite)
+function supportsFractionalZoom(provider) {
+  return typeof provider.fractionalZoom === 'function'
+    ? Boolean(provider.fractionalZoom(state.layer))
+    : Boolean(provider.fractionalZoom);
+}
+
+// Si une carte visible n'affiche que des zooms entiers (Google en Satellite, OSM), toutes les cartes
+// s'alignent sur le zoom entier le plus proche, y compris la carte manipulée quand elle peut être
+// recalée sans rechargement : sinon elles montreraient des échelles différentes (rapport 2^0,3…).
+function snapZoomIfNeeded(sourceProviderId) {
+  const visible = PROVIDERS.filter((p) => isPaneVisible(p.id) && webviews.has(p.id) && !state.lockedPanes.has(p.id));
+  const integerOnly = visible.filter((p) => !supportsFractionalZoom(p));
+  if (integerOnly.length === 0) return;
+  const rounded = MultiMapGeo.urlZoom(state.zoom);
+  if (Math.abs(state.zoom - rounded) < 0.01) return;
+
+  logEvent('sync', 'ZOOM_SNAP', `Zoom ${formatZoom(state.zoom)} → ${rounded} : <strong>${integerOnly.map((p) => p.name).join(', ')}</strong> n'affiche que des zooms entiers.`);
+  state.zoom = rounded;
+  updateCoordsUI();
+
+  // Recaler la carte manipulée, sans rechargement (chemin direct seulement)
+  const source = PROVIDERS.find((p) => p.id === sourceProviderId);
+  const wv = source && webviews.get(source.id);
+  if (source && wv && typeof source.applyViewScript === 'function' && supportsFractionalZoom(source)) {
+    wv.executeJavaScript(source.applyViewScript({ lat: state.lat, lng: state.lng, zoom: rounded })).catch(() => {});
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Calibrage distance → zoom (Google Satellite)
+   En Satellite, Google écrit une distance en mètres (« 691m », « 850a ») au lieu du zoom ; sa
+   conversion dépend de la taille du panneau. Sur l'écho d'une sync, le zoom affiché est connu
+   (celui qu'on a envoyé) : on en déduit la constante K pour cette unité et cette taille de panneau.
+   -------------------------------------------------------------------------- */
+const altitudeK = new Map(); // id -> { a, m }
+
+function calibrateAltitude(provider, rawParsed, expected) {
+  // Seulement si l'écho est bien à la position envoyée (sinon ce n'est pas notre vue)
+  const coordTol = Math.max(0.0005, 360 / Math.pow(2, expected.zoom + 5));
+  if (Math.abs(rawParsed.lat - expected.lat) > coordTol
+    || MultiMapGeo.lngDistance(rawParsed.lng, expected.lng) > coordTol) return null;
+
+  const K = googleAltitudeK(rawParsed.altitude, expected.zoom, rawParsed.lat);
+  if (!(K > GOOGLE_ALTITUDE_K / 8 && K < GOOGLE_ALTITUDE_K * 8)) return null; // valeur aberrante
+
+  const unit = rawParsed.altitudeUnit;
+  const current = altitudeK.get(provider.id) || {};
+  const previous = current[unit] || GOOGLE_ALTITUDE_K;
+  altitudeK.set(provider.id, { ...current, [unit]: K });
+  const before = Math.log2(previous / K); // écart de zoom corrigé
+  if (Math.abs(before) > 0.05) {
+    logEvent(provider.id, 'ZOOM_CALIBRATION', `Conversion distance → zoom recalibrée (« ${unit} ») : écart corrigé de ${before > 0 ? '+' : ''}${before.toFixed(2)} zoom.`);
+  }
+  // Relecture avec la nouvelle constante : l'écho retombe exactement sur le zoom envoyé
+  return { ...rawParsed, zoom: MultiMapGeo.clampZoom(Math.log2(K * Math.max(0.08, Math.cos(rawParsed.lat * Math.PI / 180)) / rawParsed.altitude)) };
+}
+
 /**
  * Point d'entrée unique des URL remontées par les webviews (événements + polling).
  * Déduplique : une même URL n'est traitée qu'une fois par fournisseur.
@@ -793,14 +854,18 @@ function handleUrlChange(sourceProvider, newUrl) {
   //    ou d'un panneau désynchronisé par l'utilisateur (F3)
   if (!isPaneVisible(sourceProvider.id) || state.lockedPanes.has(sourceProvider.id)) return;
 
-  const rawParsed = sourceProvider.parseUrl(newUrl);
+  const pending = pendingSync.get(sourceProvider.id);
+  let rawParsed = sourceProvider.parseUrl(newUrl, { altitudeK: altitudeK.get(sourceProvider.id) });
   if (!rawParsed || isNaN(rawParsed.lat) || isNaN(rawParsed.lng)) return;
+  // Google Satellite : calibrage distance → zoom sur l'écho d'une sync (zoom envoyé connu)
+  if (pending && rawParsed.altitude) {
+    rawParsed = calibrateAltitude(sourceProvider, rawParsed, pending.view) || rawParsed;
+  }
   // Position réellement affichée au centre (URL décalée chez certains sites, voir urlCenterShiftPx)
   const parsed = correctReportedView(sourceProvider, rawParsed);
 
   // 3. Carte en attente d'écho après une sync : l'écho attendu lève l'attente,
   //    tout le reste (URL intermédiaires du rechargement) est ignoré jusqu'à expiration.
-  const pending = pendingSync.get(sourceProvider.id);
   if (pending) {
     if (matchesExpectedView(parsed, pending.view)) {
       pendingSync.delete(sourceProvider.id);
@@ -870,6 +935,9 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     && !state.lockedPanes.has(p.id) // F3 : panneau désynchronisé
   );
 
+  // Zoom commun entier si une carte visible ne sait pas afficher de zoom décimal (fin de geste)
+  if (!options.live) snapZoomIfNeeded(sourceProviderId);
+
   // La carte source est, par définition, déjà à la position courante
   if (sourceProviderId) lastAppliedView.set(sourceProviderId, snapshotView());
   if (targetProviders.length === 0) return;
@@ -883,7 +951,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     const previousView = lastAppliedView.get(p.id);
     lastAppliedView.set(p.id, snapshotView());
     // F9 : zoom décimal conservé pour les cartes qui l'acceptent, entier sinon
-    const sentZoom = p.fractionalZoom ? MultiMapGeo.urlZoomFine(state.zoom) : MultiMapGeo.urlZoom(state.zoom);
+    const sentZoom = supportsFractionalZoom(p) ? MultiMapGeo.urlZoomFine(state.zoom) : MultiMapGeo.urlZoom(state.zoom);
     markPending(p.id, sentZoom); // les URL de cette carte sont ignorées jusqu'à l'écho attendu
 
     // Un changement de couche passe toujours par l'URL (les API in-page ne gèrent que centre/zoom, B4)

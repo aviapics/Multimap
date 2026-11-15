@@ -459,3 +459,44 @@ describe('OpenStreetMap (F4)', () => {
     assert.equal(a.split('#')[0], b.split('#')[0]);
   });
 });
+
+describe('Google Satellite : conversion distance → zoom calibrée (dépend de la taille du panneau)', () => {
+  const { googleAltitudeK, GOOGLE_ALTITUDE_K } = require('../src/providers.js');
+  const g = byId.google;
+  // Panneau de grille (~440 px de haut) à Paris au zoom 16 : Google écrit environ 691 m
+  const url = 'https://www.google.com/maps/@48.8584,2.2945,691m/data=!3m1!1e3?entry=ttu';
+
+  test('sans calibrage, la constante par défaut donne ~16.3 (écart observé dans le journal)', () => {
+    const p = g.parseUrl(url);
+    assert.equal(p.altitude, 691);
+    assert.equal(p.altitudeUnit, 'm');
+    assert.ok(Math.abs(p.zoom - 16.3) < 0.05, `zoom = ${p.zoom}`);
+  });
+
+  test('après calibrage sur un écho connu (zoom 16 envoyé), la même URL redonne 16', () => {
+    const K = googleAltitudeK(691, 16, 48.8584);
+    assert.equal(g.parseUrl(url, { altitudeK: { m: K } }).zoom, 16);
+    // un zoom ultérieur est lu avec la même constante : distance divisée par 2 = un cran de plus
+    const closer = 'https://www.google.com/maps/@48.8584,2.2945,345.5m/data=!3m1!1e3';
+    assert.equal(g.parseUrl(closer, { altitudeK: { m: K } }).zoom, 17);
+  });
+
+  test('chaque unité a sa propre constante (« a » non affectée par le calibrage de « m »)', () => {
+    const K = googleAltitudeK(691, 16, 48.8584);
+    const alt = 'https://www.google.com/maps/@48.8584,2.2945,850a,35y/data=!3m1!1e3';
+    assert.equal(g.parseUrl(alt, { altitudeK: { m: K } }).zoom, g.parseUrl(alt).zoom);
+    assert.ok(K < GOOGLE_ALTITUDE_K); // panneau plus petit que la fenêtre de calibrage d'origine
+  });
+});
+
+describe('Google : zoom décimal en Plan, entier en Satellite', () => {
+  const g = byId.google;
+  test('capacité déclarée selon la couche', () => {
+    assert.equal(g.fractionalZoom('map'), true);
+    assert.equal(g.fractionalZoom('satellite'), false);
+  });
+  test("l'URL Satellite porte un zoom entier, l'URL Plan garde le décimal", () => {
+    assert.match(g.getUrl(44.684569, 33.553176, 17.3, 'satellite'), /,17z\/data=/);
+    assert.match(g.getUrl(44.684569, 33.553176, 17.3, 'map'), /,17\.3z\?/);
+  });
+});

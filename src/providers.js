@@ -84,6 +84,16 @@ const tilePageApplyView = ({ lat, lng, zoom }) => `
     } catch (e) { return false; }
   })()`;
 
+// Google Satellite : constante de conversion distance (m) → zoom par défaut, en attendant le
+// calibrage par l'hôte (850 m = zoom 16 à 48,85° pour la taille de fenêtre d'origine).
+const GOOGLE_ALTITUDE_K = 84670000;
+const googleCosLat = (lat) => Math.max(0.08, Math.cos(Math.max(-85, Math.min(85, lat)) * Math.PI / 180));
+
+// Constante K qui fait correspondre une distance Google au zoom réellement affiché
+function googleAltitudeK(distance, zoom, lat) {
+  return distance * Math.pow(2, zoom) / googleCosLat(lat);
+}
+
 const PROVIDERS = [
   {
     id: 'google',
@@ -92,7 +102,9 @@ const PROVIDERS = [
     color: '#4285F4',
     badge: 'Google',
     defaultUrl: 'https://www.google.com/maps/@48.8584,2.2945,16z?entry=ttu',
-    fractionalZoom: true, // 16.5z
+    // Plan : zoom décimal (16.5z). Satellite : Google affiche le zoom ENTIER même si on lui envoie
+    // 17.3z (constaté le 15/11/2026 : rapport d'échelle 2^0,3 avec Esri au même zoom).
+    fractionalZoom: (layer) => layer !== 'satellite',
     resetStorageOnLayerChange: true,
     consentSelectors: [
       'button[aria-label="Tout accepter"]',
@@ -101,7 +113,8 @@ const PROVIDERS = [
       'button[jsname="b3VHJd"]'
     ],
     getUrl: (lat, lng, zoom, layer) => {
-      const z = Geo.urlZoomFine(zoom);
+      // Zoom entier en Satellite (Google n'y affiche pas de zoom décimal), décimal en Plan
+      const z = layer === 'satellite' ? Geo.urlZoom(zoom) : Geo.urlZoomFine(zoom);
       if (layer === 'satellite') {
         // Force explicitement l'imagerie satellite orthophoto 2D
         return `https://www.google.com/maps/@${lat.toFixed(6)},${lng.toFixed(6)},${z}z/data=!3m2!1e3!4b1?entry=ttu`;
@@ -110,9 +123,12 @@ const PROVIDERS = [
         return `https://www.google.com/maps/@${lat.toFixed(6)},${lng.toFixed(6)},${z}z?entry=ttu`;
       }
     },
-    parseUrl: (url) => {
+    // opts.altitudeK : constantes calibrées par l'hôte, par unité ({ a, m }) — voir plus bas
+    parseUrl: (url, opts) => {
       // Détection de la couche Satellite
       const isSat = url.includes('!1e3') || url.includes('t=k') || url.includes('t=h');
+      let altitude = null;
+      let altitudeUnit = null;
 
       // Extraction des coordonnées après le symbole @
       // Couvre:
@@ -134,18 +150,18 @@ const PROVIDERS = [
           if (zMatch) {
             zoom = parseFloat(zMatch[1]);
           } else {
-            // 2. Altitude en mètres avec 'a' ou 'm' (ex: 850a ou 1500m)
-            const altMatch = param.match(/^(\d+(?:\.\d+)?)[am]/);
+            // 2. Distance en mètres avec 'a' (altitude caméra) ou 'm' (ex: 850a ou 1500m).
+            //    zoom = log2(K × cos(lat) / distance). K dépend de la TAILLE DU PANNEAU (la distance
+            //    affichée couvre la hauteur de la vue) : l'hôte la calibre à chaque synchronisation
+            //    (zoom envoyé connu ↔ distance réécrite par Google) et la passe dans opts.altitudeK.
+            const altMatch = param.match(/^(\d+(?:\.\d+)?)([am])/);
             if (altMatch) {
               const alt = parseFloat(altMatch[1]);
               if (alt > 0) {
-                const safeLat = Math.max(-85, Math.min(85, lat));
-                const latRad = safeLat * (Math.PI / 180);
-                const cosLat = Math.max(0.08, Math.cos(latRad));
-                // Constante calibrée avec précision pour la caméra Google Maps (850m = zoom 16.0 à 48.85°)
-                const C = 84670000;
-                zoom = Math.log2((C * cosLat) / alt);
-                zoom = Geo.clampZoom(zoom);
+                altitude = alt;
+                altitudeUnit = altMatch[2];
+                const K = (opts && opts.altitudeK && opts.altitudeK[altitudeUnit]) || GOOGLE_ALTITUDE_K;
+                zoom = Geo.clampZoom(Math.log2((K * googleCosLat(lat)) / alt));
               }
             } else {
               // 3. Simple nombre de zoom sans suffixe
@@ -160,11 +176,16 @@ const PROVIDERS = [
           }
         }
 
-        return {
+        const result = {
           ...Geo.normalizeView({ lat, lng, zoom }),
           layer: isSat ? 'satellite' : 'map',
           layerExplicit: true
         };
+        if (altitude !== null) {
+          result.altitude = altitude;       // distance brute, pour le calibrage par l'hôte
+          result.altitudeUnit = altitudeUnit;
+        }
+        return result;
       }
 
       // Repli: Coordonnées dans les paramètres protobuf (!3d<lat>!4d<lng>)
@@ -461,9 +482,25 @@ const PROVIDERS = [
     getUrl: (lat, lng, zoom, layer) => tilePageUrl('esri', lat, lng, zoom, layer),
     parseUrl: parseTilePageUrl,
     applyViewScript: tilePageApplyView
+  },
+  {
+    // Sentinel-2 cloudless (EOX, Copernicus) : mosaïque satellite annuelle sans nuages (~10 m),
+    // mondiale. Imagerie uniquement (même rendu en Plan et en Satellite).
+    id: 'sentinel2',
+    name: 'Sentinel-2',
+    icon: '🛰️',
+    color: '#1B5E9E',
+    badge: 'S2',
+    localPage: true,
+    imageryOnly: true,
+    fractionalZoom: true,
+    defaultUrl: tilePageUrl('s2', 48.8584, 2.2945, 13, 'satellite'),
+    getUrl: (lat, lng, zoom, layer) => tilePageUrl('s2', lat, lng, zoom, layer),
+    parseUrl: parseTilePageUrl,
+    applyViewScript: tilePageApplyView
   }
 ];
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { PROVIDERS };
+  module.exports = { PROVIDERS, googleAltitudeK, GOOGLE_ALTITUDE_K };
 }

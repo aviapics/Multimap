@@ -8,7 +8,7 @@
  *  - window.__mmMap expose la carte Leaflet pour le déplacement direct (applyViewScript).
  *
  * Services vérifiés le 15/11/2026 : IGN Plan IGN v2 et orthophotos sans clé jusqu'au zoom 19 ;
- * Esri World Imagery / World Street Map.
+ * Esri World Imagery / World Street Map ; Sentinel-2 cloudless (EOX) 2018 à 2025.
  */
 (function () {
   'use strict';
@@ -16,6 +16,13 @@
   const IGN_WMTS = 'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&STYLE=normal'
     + '&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
   const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
+  const SENTINEL2_YEAR = 2025;
+  const SENTINEL2 = {
+    url: `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${SENTINEL2_YEAR}_3857/default/g/{z}/{y}/{x}.jpg`,
+    attribution: `<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH`
+      + ` (contient des données Copernicus Sentinel modifiées ${SENTINEL2_YEAR})`,
+    maxNativeZoom: 16 // résolution native ~10 m : au-delà, simple agrandissement
+  };
 
   const SOURCES = {
     ign: {
@@ -41,6 +48,13 @@
         attribution: 'Powered by Esri — Esri, Maxar, Earthstar Geographics, and the GIS User Community',
         maxNativeZoom: 19
       }
+    },
+    // Sentinel-2 cloudless (EOX, données Copernicus) : mosaïque annuelle sans nuages, ~10 m/pixel.
+    // Imagerie uniquement : la même couche sert en Plan et en Satellite. Millésime 2025 (le plus
+    // récent publié, vérifié le 15/11/2026) ; licence CC BY-NC-SA 4.0, usage non commercial.
+    s2: {
+      map: SENTINEL2,
+      satellite: SENTINEL2
     }
   };
 
