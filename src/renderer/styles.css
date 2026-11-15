@@ -674,7 +674,7 @@ body, html {
 .views-container {
   flex: 1;
   width: 100%;
-  height: calc(100% - 104px);
+  min-height: 0;
   position: relative;
   display: grid;
   gap: 2px;
@@ -1015,6 +1015,12 @@ webview {
   color: var(--rose-danger);
 }
 
+/* Texte des logs sélectionnable (le reste de l'interface est en user-select: none) */
+.logs-body,
+.logs-body * {
+  user-select: text;
+}
+
 .logs-body {
   flex: 1;
   overflow-y: auto;
@@ -1102,3 +1108,11 @@ webview {
   color: #facc15;
 }
 
+
+/* ==========================================================================
+   Plein écran (F11) : barres masquées, cartes sur toute la surface
+   ========================================================================== */
+.app-container.is-fullscreen .app-header,
+.app-container.is-fullscreen .sub-bar {
+  display: none;
+}

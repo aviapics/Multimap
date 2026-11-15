@@ -1,18 +1,16 @@
 /**
- * MultiMap Desktop — Main Window Preload Script
- * Expose les utilitaires sécurisés et le chemin absolu du preload des webviews
+ * MultiMap Desktop — Main Window Preload Script (sandboxé)
+ * Expose un pont minimal et filtré vers le processus principal.
  */
 
-const { contextBridge, ipcRenderer, shell, clipboard } = require('electron');
-const path = require('path');
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('multimap', {
   platform: process.platform,
-  webviewPreloadPath: path.join(__dirname, 'webview-preload.js'),
-  openExternal: (url) => shell.openExternal(url),
-  writeClipboard: (text) => clipboard.writeText(text),
-  minimizeWindow: () => ipcRenderer.send('window-minimize'),
-  maximizeWindow: () => ipcRenderer.send('window-maximize'),
-  closeWindow: () => ipcRenderer.send('window-close'),
-  toggleDevTools: () => ipcRenderer.send('toggle-devtools')
+  // https uniquement (vérifié aussi côté processus principal)
+  openExternal: (url) => ipcRenderer.invoke('open-external', String(url)),
+  writeClipboard: (text) => ipcRenderer.invoke('write-clipboard', String(text)),
+  // Raccourcis globaux interceptés par le processus principal (actifs même si le focus est dans une carte)
+  onShortcut: (callback) => ipcRenderer.on('shortcut', (event, name) => callback(name)),
+  onFullScreenChanged: (callback) => ipcRenderer.on('fullscreen-changed', (event, value) => callback(Boolean(value)))
 });

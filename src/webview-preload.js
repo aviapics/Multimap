@@ -50,9 +50,9 @@ function autoDismissConsentBanners() {
   const yandexConsentButtons = [
     'button[data-testid="gdpr-close"]',
     '.cookie-banner__button',
-    '.gdpr-popup__button',
-    'button[class*="cookie"]',
-    'button[class*="gdpr"]'
+    '.gdpr-popup__button'
+    // Pas de sélecteurs génériques du type button[class*="cookie"] : ils pouvaient cliquer
+    // n'importe quel bouton de la page.
   ];
 
   const allSelectors = [...googleConsentButtons, ...bingConsentButtons, ...yandexConsentButtons];

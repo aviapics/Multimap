@@ -164,6 +164,12 @@ function init() {
 /* ==========================================================================
    CONSOLE / JOURNAL DES ÉVÉNEMENTS (LOG SYSTEM)
    ========================================================================== */
+const MAX_LOGS = 500;
+
+/**
+ * Ajoute une entrée au journal. `message` est du HTML : toute donnée externe
+ * (recherche, Nominatim, URL, nom de favori) doit y être passée par escapeHtml().
+ */
 function logEvent(source, action, message) {
   const now = new Date();
   const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}.${String(now.getMilliseconds()).padStart(3, '0')}`;
@@ -177,7 +183,7 @@ function logEvent(source, action, message) {
   };
 
   state.logs.push(entry);
-  if (state.logs.length > 500) {
+  if (state.logs.length > MAX_LOGS) {
     state.logs.shift();
   }
 
@@ -186,8 +192,8 @@ function logEvent(source, action, message) {
   if (elements.logCounter) elements.logCounter.textContent = count;
   if (elements.logBadge) elements.logBadge.textContent = `${count} événement${count > 1 ? 's' : ''}`;
 
-  // Affichage immédiat si le filtre courant correspond
-  if (state.logFilter === 'all' || state.logFilter === source) {
+  // Affichage immédiat seulement si la console est ouverte (sinon reconstruite à l'ouverture, B7)
+  if (state.isLogsOpen && (state.logFilter === 'all' || state.logFilter === source)) {
     appendLogToDom(entry);
   }
 }
@@ -210,6 +216,11 @@ function appendLogToDom(entry) {
   `;
 
   elements.logsBody.appendChild(row);
+
+  // Le DOM ne garde jamais plus de MAX_LOGS lignes (B7)
+  while (elements.logsBody.childElementCount > MAX_LOGS) {
+    elements.logsBody.firstElementChild.remove();
+  }
 
   if (state.autoScrollLogs) {
     elements.logsBody.scrollTop = elements.logsBody.scrollHeight;
@@ -235,6 +246,7 @@ function toggleLogsDrawer() {
   state.isLogsOpen = !state.isLogsOpen;
   elements.logsDrawer.classList.toggle('collapsed', !state.isLogsOpen);
   elements.btnToggleLogs.classList.toggle('active', state.isLogsOpen);
+  if (state.isLogsOpen) refreshLogsView();
   if (state.isLogsOpen && state.autoScrollLogs && elements.logsBody) {
     elements.logsBody.scrollTop = elements.logsBody.scrollHeight;
   }
@@ -252,11 +264,10 @@ function clearAllLogs() {
 
 function copyTextSafely(text, successMessage = 'Copié dans le presse-papier !') {
   if (window.multimap && typeof window.multimap.writeClipboard === 'function') {
-    try {
-      window.multimap.writeClipboard(text);
+    window.multimap.writeClipboard(text).then(() => {
       if (successMessage) showToast(successMessage);
-      return true;
-    } catch (e) {}
+    }).catch(() => fallbackCopyText(text, successMessage));
+    return true;
   }
 
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -292,6 +303,11 @@ function fallbackCopyText(text, successMessage) {
   }
 }
 
+// DOMParser produit un document inerte : aucun script ni chargement d'image n'est déclenché
+function htmlToText(html) {
+  return new DOMParser().parseFromString(String(html), 'text/html').body.textContent || '';
+}
+
 function copyAllLogsToClipboard() {
   if (state.logs.length === 0) {
     showToast('Aucun log à copier');
@@ -299,7 +315,7 @@ function copyAllLogsToClipboard() {
   }
 
   const text = state.logs
-    .map((l) => `[${l.time}] [${l.source.toUpperCase()}] [${l.action}] ${l.message.replace(/<[^>]*>/g, '')}`)
+    .map((l) => `[${l.time}] [${l.source.toUpperCase()}] [${l.action}] ${htmlToText(l.message)}`)
     .join('\n');
 
   copyTextSafely(text, `${state.logs.length} logs copiés dans le presse-papier !`);
@@ -327,8 +343,6 @@ function buildTabs() {
 function buildPanes() {
   elements.viewsContainer.innerHTML = '';
   webviews.clear();
-
-  const preloadPath = window.multimap ? window.multimap.webviewPreloadPath : '';
 
   PROVIDERS.forEach((p, index) => {
     const pane = document.createElement('div');
@@ -358,9 +372,6 @@ function buildPanes() {
     wv.id = `wv-${p.id}`;
     wv.setAttribute('allowpopups', 'true');
     wv.setAttribute('partition', 'persist:multimap');
-    if (preloadPath) {
-      wv.setAttribute('preload', preloadPath);
-    }
 
     // URL initiale générée
     const initialUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
@@ -395,11 +406,9 @@ function buildPanes() {
 
     toolbar.querySelector('.btn-pane-external').addEventListener('click', () => {
       const currentUrl = wv.getURL ? wv.getURL() : p.getUrl(state.lat, state.lng, state.zoom, state.layer);
-      logEvent(p.id, 'EXTERNAL_OPEN', `Ouverture externe de ${p.name} : ${currentUrl}`);
+      logEvent(p.id, 'EXTERNAL_OPEN', `Ouverture externe de ${p.name} : ${escapeHtml(currentUrl)}`);
       if (window.multimap && window.multimap.openExternal) {
         window.multimap.openExternal(currentUrl);
-      } else {
-        window.open(currentUrl, '_blank');
       }
     });
   });
@@ -731,14 +740,16 @@ let searchDebounce = null;
 function handleSearchInput(e) {
   const query = e.target.value.trim();
 
-  // Détection directe de coordonnées "lat, lng"
-  const coordsMatch = query.match(/^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/);
-  if (coordsMatch && e.key === 'Enter') {
-    const lat = parseFloat(coordsMatch[1]);
-    const lng = parseFloat(coordsMatch[2]);
-    logEvent('system', 'COORD_INPUT', `Saisie directe de coordonnées: [${lat}, ${lng}]`);
-    jumpToCoordinates(lat, lng, 16);
+  // Détection directe de coordonnées "lat, lng" (ou "48,8584 2,2945" / "48,8584; 2,2945")
+  const coords = parseCoordinates(query);
+  if (coords && e.key === 'Enter') {
     elements.searchResultsDropdown.classList.add('hidden');
+    if (Math.abs(coords.lat) > 90 || Math.abs(coords.lng) > 180) {
+      showToast('Coordonnées hors plage : latitude entre -90 et 90, longitude entre -180 et 180');
+      return;
+    }
+    logEvent('system', 'COORD_INPUT', `Saisie directe de coordonnées: [${coords.lat}, ${coords.lng}]`);
+    jumpToCoordinates(coords.lat, coords.lng, 16);
     return;
   }
 
@@ -759,6 +770,20 @@ function handleSearchInput(e) {
   }, 350);
 }
 
+/**
+ * Reconnaît une saisie de coordonnées décimales, au format international ou français :
+ *   "48.8584, 2.2945"  "48.8584 2.2945"  "48,8584 2,2945"  "48,8584; 2,2945"
+ */
+function parseCoordinates(text) {
+  const dotted = text.match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
+  const french = text.match(/^(-?\d+(?:,\d+)?)\s*[;\s]\s*(-?\d+(?:,\d+)?)$/);
+  const m = dotted || french;
+  if (!m) return null;
+  const lat = parseFloat(m[1].replace(',', '.'));
+  const lng = parseFloat(m[2].replace(',', '.'));
+  return isNaN(lat) || isNaN(lng) ? null : { lat, lng };
+}
+
 async function fetchSuggestions(query) {
   elements.searchSpinner.classList.remove('hidden');
   try {
@@ -777,7 +802,7 @@ async function fetchSuggestions(query) {
 
 async function executeGeocoding(query) {
   elements.searchSpinner.classList.remove('hidden');
-  logEvent('system', 'GEOCODE_QUERY', `Recherche géocodée pour "${query}"`);
+  logEvent('system', 'GEOCODE_QUERY', `Recherche géocodée pour "${escapeHtml(query)}"`);
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`;
     const res = await fetch(url);
@@ -785,11 +810,11 @@ async function executeGeocoding(query) {
     if (data && data.length > 0) {
       const lat = parseFloat(data[0].lat);
       const lng = parseFloat(data[0].lon);
-      logEvent('system', 'GEOCODE_RESULT', `Résultat trouvé pour "${query}" : [${lat.toFixed(6)}, ${lng.toFixed(6)}] (${data[0].display_name})`);
+      logEvent('system', 'GEOCODE_RESULT', `Résultat trouvé pour "${escapeHtml(query)}" : [${lat.toFixed(6)}, ${lng.toFixed(6)}] (${escapeHtml(data[0].display_name)})`);
       jumpToCoordinates(lat, lng, 15);
       elements.searchResultsDropdown.classList.add('hidden');
     } else {
-      logEvent('system', 'GEOCODE_EMPTY', `Aucun résultat pour "${query}"`);
+      logEvent('system', 'GEOCODE_EMPTY', `Aucun résultat pour "${escapeHtml(query)}"`);
       showToast('Aucun résultat trouvé pour cette recherche.');
     }
   } catch (err) {
@@ -809,14 +834,18 @@ function renderSearchResults(results) {
   results.forEach((item) => {
     const div = document.createElement('div');
     div.className = 'search-result-item';
-    div.innerHTML = `
-      <span class="result-icon">📍</span>
-      <span class="result-name" title="${item.display_name}">${item.display_name}</span>
-    `;
+    const icon = document.createElement('span');
+    icon.className = 'result-icon';
+    icon.textContent = '📍';
+    const name = document.createElement('span');
+    name.className = 'result-name';
+    name.textContent = item.display_name;
+    name.title = item.display_name;
+    div.append(icon, name);
     div.addEventListener('click', () => {
       const lat = parseFloat(item.lat);
       const lng = parseFloat(item.lon);
-      logEvent('system', 'SUGGESTION_PICK', `Sélection du lieu : ${item.display_name.split(',')[0]} -> [${lat.toFixed(6)}, ${lng.toFixed(6)}]`);
+      logEvent('system', 'SUGGESTION_PICK', `Sélection du lieu : ${escapeHtml(item.display_name.split(',')[0])} -> [${lat.toFixed(6)}, ${lng.toFixed(6)}]`);
       jumpToCoordinates(lat, lng, 15);
       elements.globalSearchInput.value = item.display_name.split(',')[0];
       elements.searchResultsDropdown.classList.add('hidden');
@@ -1056,23 +1085,27 @@ function setupEventListeners() {
     });
   });
 
-  // Raccourcis clavier
-  window.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-      e.preventDefault();
-      elements.globalSearchInput.focus();
-      elements.globalSearchInput.select();
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key === 'l') {
-      e.preventDefault();
-      toggleLogsDrawer();
-    }
-    if (e.key === 'F11') {
-      if (window.multimap && window.multimap.maximizeWindow) {
-        window.multimap.maximizeWindow();
-      }
-    }
-  });
+  // Raccourcis clavier : interceptés par le processus principal (before-input-event) pour
+  // fonctionner aussi quand le focus est dans une carte (B8).
+  //   Ctrl+K recherche · Ctrl+L logs · Ctrl+1..4 carte n · F11 plein écran · Échap quitte · F12 DevTools
+  if (window.multimap && window.multimap.onShortcut) {
+    window.multimap.onShortcut(handleShortcut);
+    window.multimap.onFullScreenChanged((isFullScreen) => {
+      document.getElementById('app').classList.toggle('is-fullscreen', isFullScreen);
+    });
+  }
+}
+
+function handleShortcut(name) {
+  if (name === 'focus-search') {
+    elements.globalSearchInput.focus();
+    elements.globalSearchInput.select();
+  } else if (name === 'toggle-logs') {
+    toggleLogsDrawer();
+  } else if (name.startsWith('tab-')) {
+    const provider = PROVIDERS[Number(name.slice(4)) - 1];
+    if (provider) switchActiveTab(provider.id);
+  }
 }
 
 // Lancement au chargement du DOM

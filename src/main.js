@@ -1,10 +1,11 @@
 /**
  * MultiMap Desktop — Main Process (Electron)
  * Gestion du cycle de vie de l'application, des sessions WebViews persistantes,
- * des permissions, du verrouillage d'instance unique et de la désactivation de l'accélération matérielle.
+ * des permissions, du verrouillage d'instance unique, du durcissement des webviews
+ * et des raccourcis clavier globaux (actifs même quand le focus est dans une carte).
  */
 
-const { app, BrowserWindow, session, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, session, ipcMain, Menu, shell, clipboard } = require('electron');
 const path = require('path');
 
 // Nom de l'application et dossier de données dédié
@@ -16,6 +17,8 @@ if (!gotTheLock) {
   app.quit();
 }
 
+// Accélération matérielle coupée : contournement d'un bug graphique historique (raison non documentée).
+// À retester sans cette ligne (voir AUDIT.md, P3).
 app.disableHardwareAcceleration();
 
 // NB : ne jamais réactiver 'ignore-certificate-errors' (désactive toute vérification TLS, y compris
@@ -23,28 +26,41 @@ app.disableHardwareAcceleration();
 
 let mainWindow = null;
 
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+const WEBVIEW_PRELOAD = path.join(__dirname, 'webview-preload.js');
+
+// User-Agent Chrome cohérent avec le Chromium réellement embarqué (sans le jeton « Electron/x.y »).
+// Un UA figé sur une ancienne version est un signal de bot classique (captchas, « navigateur non supporté »).
+function buildUserAgent() {
+  const chromeMajor = String(process.versions.chrome || '').split('.')[0] || '140';
+  const platform = {
+    win32: 'Windows NT 10.0; Win64; x64',
+    darwin: 'Macintosh; Intel Mac OS X 10_15_7',
+    linux: 'X11; Linux x86_64'
+  }[process.platform] || 'Windows NT 10.0; Win64; x64';
+  return `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeMajor}.0.0.0 Safari/537.36`;
+}
+const USER_AGENT = buildUserAgent();
+
+// Cookie de consentement Google « SOCS » (refus/acceptation enregistré), daté du 09/07/2024
+// (gws_20240709). Google peut l'invalider : la redirection consent.google.com → continue sert de repli.
+const GOOGLE_SOCS_COOKIE = 'CAISHAgBEhJnd3NfMjAyNDA3MDktMF9SQzIaAmZyIAEaBgiA_5qwBg';
+
+function isHttpsUrl(url) {
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch (e) {
+    return false;
+  }
+}
 
 function configureSession(sess) {
   sess.setUserAgent(USER_AGENT);
 
-  // Interdire strictement la géolocalisation pour empêcher Google Maps de dériver vers l'IP du FAI (Lyon)
+  // Interdire strictement la géolocalisation pour empêcher Google Maps de dériver vers l'IP du FAI
   sess.setPermissionRequestHandler((webContents, permission, callback) => {
-    if (permission === 'geolocation') {
-      return callback(false);
-    }
-    if (permission === 'fullscreen') {
-      return callback(true);
-    }
-    return callback(false);
+    callback(permission === 'fullscreen');
   });
-
-  sess.setPermissionCheckHandler((webContents, permission) => {
-    if (permission === 'geolocation') {
-      return false;
-    }
-    return false;
-  });
+  sess.setPermissionCheckHandler(() => false);
 
   // Réinitialiser le stockage local de Google Maps pour éviter la persistance du mode Satellite
   sess.clearStorageData({
@@ -52,11 +68,11 @@ function configureSession(sess) {
     storages: ['localstorage', 'websql', 'indexdb']
   }).catch(() => {});
 
-  // Injection du cookie de consentement Google SOCS pour contourner la page consent.google.com
+  // Cookie de consentement Google pour éviter la page consent.google.com
   sess.cookies.set({
     url: 'https://www.google.com',
     name: 'SOCS',
-    value: 'CAISHAgBEhJnd3NfMjAyNDA3MDktMF9SQzIaAmZyIAEaBgiA_5qwBg',
+    value: GOOGLE_SOCS_COOKIE,
     domain: '.google.com',
     path: '/',
     secure: true,
@@ -64,48 +80,81 @@ function configureSession(sess) {
     expirationDate: Math.floor(Date.now() / 1000) + 315360000
   }).catch(() => {});
 
-  // Forcer le cookie de consentement dans les en-têtes HTTP de chaque requête
-  sess.webRequest.onBeforeSendHeaders((details, callback) => {
-    const requestHeaders = { ...details.requestHeaders };
-    if (details.url.includes('.google.')) {
-      const cookieStr = requestHeaders['Cookie'] || requestHeaders['cookie'] || '';
-      if (!cookieStr.includes('SOCS=')) {
-        requestHeaders['Cookie'] = (cookieStr ? cookieStr + '; ' : '') + 'SOCS=CAISHAgBEhJnd3NfMjAyNDA3MDktMF9SQzIaAmZyIAEaBgiA_5qwBg';
+  // Repli : si Google redirige quand même vers consent.google.com, suivre directement l'URL « continue »
+  // (filtre webRequest : seules les requêtes vers consent.google.com passent par ce handler)
+  sess.webRequest.onBeforeRequest({ urls: ['*://consent.google.com/*'] }, (details, callback) => {
+    try {
+      const continueUrl = new URL(details.url).searchParams.get('continue');
+      if (continueUrl && isHttpsUrl(continueUrl)) {
+        return callback({ redirectURL: continueUrl });
       }
-    }
-    callback({ cancel: false, requestHeaders });
-  });
-
-  // Si Google tente quand même de rediriger vers consent.google.com, rediriger automatiquement vers l'URL continue
-  sess.webRequest.onBeforeRequest((details, callback) => {
-    if (details.url.includes('consent.google.com') && details.url.includes('continue=')) {
-      try {
-        const urlObj = new URL(details.url);
-        const continueUrl = urlObj.searchParams.get('continue');
-        if (continueUrl) {
-          return callback({ redirectURL: continueUrl });
-        }
-      } catch (e) {}
-    }
-    callback({ cancel: false });
-  });
-
-  // Suppression des en-têtes anti-intégration pour autoriser l'affichage
-  sess.webRequest.onHeadersReceived((details, callback) => {
-    const responseHeaders = { ...details.responseHeaders };
-
-    delete responseHeaders['x-frame-options'];
-    delete responseHeaders['X-Frame-Options'];
-
-    if (responseHeaders['content-security-policy']) {
-      responseHeaders['content-security-policy'] = responseHeaders['content-security-policy'].map((csp) =>
-        csp.replace(/frame-ancestors[^;]+;?/gi, '')
-      );
-    }
-
-    callback({ cancel: false, responseHeaders });
+    } catch (e) {}
+    callback({});
   });
 }
+
+/* ==========================================================================
+   RACCOURCIS CLAVIER GLOBAUX
+   Interceptés via before-input-event sur chaque webContents (hôte ET cartes) :
+   ils fonctionnent même quand le focus clavier est dans une carte.
+   ========================================================================== */
+function matchShortcut(input) {
+  if (input.type !== 'keyDown') return null;
+  const ctrl = input.control || input.meta;
+  const key = String(input.key || '');
+
+  if (key === 'F11') return 'toggle-fullscreen';
+  if (key === 'F12') return 'toggle-devtools';
+  if (key === 'Escape' && mainWindow && mainWindow.isFullScreen()) return 'exit-fullscreen';
+  if (ctrl && !input.alt && !input.shift) {
+    if (key.toLowerCase() === 'k') return 'focus-search';
+    if (key.toLowerCase() === 'l') return 'toggle-logs';
+    if (/^[1-4]$/.test(key)) return `tab-${key}`;
+  }
+  return null;
+}
+
+function handleShortcut(name, sourceContents) {
+  if (!mainWindow) return;
+  switch (name) {
+    case 'toggle-fullscreen':
+      setFullScreen(!mainWindow.isFullScreen());
+      break;
+    case 'exit-fullscreen':
+      setFullScreen(false);
+      break;
+    case 'toggle-devtools':
+      // DevTools de la carte qui a le focus, ou de l'interface
+      sourceContents.toggleDevTools();
+      break;
+    default:
+      mainWindow.webContents.send('shortcut', name);
+  }
+}
+
+function setFullScreen(value) {
+  if (!mainWindow) return;
+  mainWindow.setFullScreen(value);
+  mainWindow.webContents.send('fullscreen-changed', value);
+}
+
+app.on('web-contents-created', (event, contents) => {
+  contents.on('before-input-event', (e, input) => {
+    const shortcut = matchShortcut(input);
+    if (!shortcut) return;
+    e.preventDefault();
+    handleShortcut(shortcut, contents);
+  });
+
+  if (contents.getType() === 'webview') {
+    // Popups des sites : ouvertes dans le navigateur externe (https uniquement), jamais dans une
+    // BrowserWindow non contrôlée.
+    contents.setWindowOpenHandler(({ url }) => {
+      if (isHttpsUrl(url)) shell.openExternal(url);
+      return { action: 'deny' };
+    });
+  }
+});
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -119,9 +168,9 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       webviewTag: true,
-      preload: path.join(__dirname, 'preload.js'),
-      sandbox: false
+      preload: path.join(__dirname, 'preload.js')
     }
   });
 
@@ -130,6 +179,30 @@ function createWindow() {
   // Configurer la session par défaut et la session persistante
   configureSession(session.defaultSession);
   configureSession(session.fromPartition('persist:multimap'));
+
+  // Toute webview est créée avec les réglages imposés ici, quels que soient ses attributs HTML
+  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preloadURL;
+    webPreferences.preload = WEBVIEW_PRELOAD;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+
+    if (!isHttpsUrl(params.src)) {
+      event.preventDefault();
+    }
+  });
+
+  // L'interface elle-même ne doit jamais naviguer ni ouvrir de fenêtre
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isHttpsUrl(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+
+  mainWindow.on('leave-full-screen', () => {
+    if (mainWindow) mainWindow.webContents.send('fullscreen-changed', false);
+  });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -146,26 +219,18 @@ app.on('second-instance', () => {
   }
 });
 
-// IPC Window Controls
-ipcMain.on('window-minimize', () => {
-  if (mainWindow) mainWindow.minimize();
+/* ==========================================================================
+   IPC (l'interface tourne en sandbox : shell et clipboard passent par ici)
+   ========================================================================== */
+ipcMain.handle('open-external', (event, url) => {
+  if (!isHttpsUrl(url)) return false;
+  shell.openExternal(url);
+  return true;
 });
 
-ipcMain.on('window-maximize', () => {
-  if (!mainWindow) return;
-  if (mainWindow.isMaximized()) {
-    mainWindow.unmaximize();
-  } else {
-    mainWindow.maximize();
-  }
-});
-
-ipcMain.on('window-close', () => {
-  if (mainWindow) mainWindow.close();
-});
-
-ipcMain.on('toggle-devtools', () => {
-  if (mainWindow) mainWindow.webContents.toggleDevTools();
+ipcMain.handle('write-clipboard', (event, text) => {
+  clipboard.writeText(String(text));
+  return true;
 });
 
 app.whenReady().then(() => {
