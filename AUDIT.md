@@ -15,7 +15,7 @@
 | 15/11/2026 | B4, Q4 (36 tests `node:test`), Q7 | `6832f4c` |
 | 15/11/2026 | Electron 44.11.3 (GHSA-jr5w-w6x2-84p9) | `9406a11` |
 | 15/11/2026 | P2 (détection côté hôte uniquement), B5 (verrou par carte sur valeur attendue), B6 (maître = interaction réelle), Q5 partiel (géoloc preload, clic minimap), couche native Bing/Apple/Yandex | `eb9aaf3` |
-| 15/11/2026 | S2, S3, S4, S5, S6, B7, B8, B9 (coordonnées FR, sélecteurs Yandex), Q5 (IPC fenêtre, F12), Q8 (CSS), P4 (filtre webRequest) | à venir |
+| 15/11/2026 | S2, S3, S4, S5, S6, B7, B8, B9 (coordonnées FR, sélecteurs Yandex), Q5 (IPC fenêtre, F12), Q8 (CSS), P4 (filtre webRequest) | `c7c002c` |
 
 Prochaines étapes : P1 (sync sans rechargement), Q2/Q3, P3, D1.
 
