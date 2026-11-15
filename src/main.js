@@ -18,8 +18,8 @@ if (!gotTheLock) {
 
 app.disableHardwareAcceleration();
 
-// Ignorer les avertissements SSL mineurs liés aux fermetures de sockets en arrière-plan (télémétrie/trackers)
-app.commandLine.appendSwitch('ignore-certificate-errors');
+// NB : ne jamais réactiver 'ignore-certificate-errors' (désactive toute vérification TLS, y compris
+// pour la session Google persistante). Traiter un éventuel cas précis via app.on('certificate-error').
 
 let mainWindow = null;
 

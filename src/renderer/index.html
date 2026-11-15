@@ -88,6 +88,10 @@
               <span>Lieux Remarquables</span>
               <button id="btnAddBookmark" class="btn-tiny">+ Ajouter</button>
             </div>
+            <form id="bookmarkAddForm" class="bookmark-add-form hidden">
+              <input id="bookmarkNameInput" type="text" placeholder="Nom du repère" maxlength="80" autocomplete="off" />
+              <button type="submit" class="btn-tiny">OK</button>
+            </form>
             <div class="bookmarks-list" id="bookmarksList">
               <!-- Rempli par JavaScript -->
             </div>
@@ -153,13 +157,6 @@
     <main id="viewsContainer" class="views-container layout-grid-4">
       <!-- Les panneaux de cartes (panes) seront injectés dynamiquement ici -->
     </main>
-
-    <!-- RÉTICULE CENTRAL FLOTTANT (OVERLAY OPTIONNEL) -->
-    <div id="crosshairOverlay" class="crosshair-overlay hidden">
-      <div class="crosshair-circle"></div>
-      <div class="crosshair-line h"></div>
-      <div class="crosshair-line v"></div>
-    </div>
 
     <!-- NOTIFICATION TOAST DE SYNCHRONISATION -->
     <div id="syncToast" class="sync-toast hidden">

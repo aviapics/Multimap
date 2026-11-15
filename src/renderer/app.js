@@ -37,7 +37,6 @@ const elements = {
   btnToggleSync: document.getElementById('btnToggleSync'),
   syncStatusText: document.getElementById('syncStatusText'),
   btnToggleCrosshair: document.getElementById('btnToggleCrosshair'),
-  crosshairOverlay: document.getElementById('crosshairOverlay'),
   globalSearchInput: document.getElementById('globalSearchInput'),
   searchResultsDropdown: document.getElementById('searchResultsDropdown'),
   searchSpinner: document.getElementById('searchSpinner'),
@@ -45,6 +44,8 @@ const elements = {
   bookmarksDropdown: document.getElementById('bookmarksDropdown'),
   bookmarksList: document.getElementById('bookmarksList'),
   btnAddBookmark: document.getElementById('btnAddBookmark'),
+  bookmarkAddForm: document.getElementById('bookmarkAddForm'),
+  bookmarkNameInput: document.getElementById('bookmarkNameInput'),
   btnReloadAll: document.getElementById('btnReloadAll'),
   btnToggleLogs: document.getElementById('btnToggleLogs'),
   logsDrawer: document.getElementById('logsDrawer'),
@@ -62,6 +63,34 @@ const elements = {
 
 // Registre des WebViews créées : id -> DOMElement
 const webviews = new Map();
+
+// Dernière vue connue de chaque panneau : id -> { lat, lng, zoom, layer }
+// Sert à resynchroniser un panneau qui redevient visible (B3).
+const lastAppliedView = new Map();
+
+function snapshotView() {
+  return { lat: state.lat, lng: state.lng, zoom: state.zoom, layer: state.layer };
+}
+
+function viewDiffersFromState(view) {
+  if (!view) return true;
+  return Math.abs(view.lat - state.lat) > 1e-7
+    || Math.abs(view.lng - state.lng) > 1e-7
+    || Math.abs(view.zoom - state.zoom) > 0.01
+    || view.layer !== state.layer;
+}
+
+// Verrou anti-écho : un seul timer de libération, réarmé à chaque sync (évite qu'une sync
+// précédente libère le verrou en plein milieu de la suivante).
+let syncLockTimer = null;
+function acquireSyncLock(releaseAfterMs, releaseMessage) {
+  state.isApplyingSync = true;
+  clearTimeout(syncLockTimer);
+  syncLockTimer = setTimeout(() => {
+    state.isApplyingSync = false;
+    logEvent('sync', 'MUTEX_RELEASE', releaseMessage);
+  }, releaseAfterMs);
+}
 
 // Signets préconfigurés
 const DEFAULT_BOOKMARKS = [
@@ -328,11 +357,18 @@ function buildPanes() {
     // URL initiale générée
     const initialUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
     wv.src = initialUrl;
+    lastAppliedView.set(p.id, snapshotView());
 
     // Écoute des événements de la WebView
     attachWebviewEvents(wv, p);
 
+    // Réticule propre au panneau, centré sur la webview (affiché via .show-crosshair sur le conteneur)
+    const crosshair = document.createElement('div');
+    crosshair.className = 'crosshair-overlay';
+    crosshair.innerHTML = '<div class="crosshair-circle"></div><div class="crosshair-line h"></div><div class="crosshair-line v"></div>';
+
     webviewWrapper.appendChild(wv);
+    webviewWrapper.appendChild(crosshair);
     pane.appendChild(toolbar);
     pane.appendChild(webviewWrapper);
     elements.viewsContainer.appendChild(pane);
@@ -454,26 +490,34 @@ function handleUrlChange(sourceProvider, newUrl) {
 }
 
 /**
- * Propage la position courante vers toutes les autres vues
+ * Propage la position courante vers toutes les autres vues visibles.
+ * Si onlyIds est fourni, ne cible que ces panneaux (resync au changement de disposition).
  */
-function synchronizeViews(sourceProviderId = null) {
+function synchronizeViews(sourceProviderId = null, onlyIds = null) {
   if (!state.isSyncActive) return;
 
+  const targetProviders = PROVIDERS.filter((p) =>
+    p.id !== sourceProviderId // Ne pas ré-impacter la carte source
+    && isPaneVisible(p.id) // Ne synchroniser QUE les panneaux actuellement visibles
+    && (!onlyIds || onlyIds.includes(p.id))
+    && webviews.has(p.id)
+  );
+
+  // La carte source est, par définition, déjà à la position courante
+  if (sourceProviderId) lastAppliedView.set(sourceProviderId, snapshotView());
+  if (targetProviders.length === 0) return;
+
   // Verrouillage du Mutex pour bloquer les boucles de rétroaction
-  state.isApplyingSync = true;
-  const targets = PROVIDERS.filter((p) => p.id !== sourceProviderId && isPaneVisible(p.id)).map((p) => p.name).join(', ');
+  acquireSyncLock(400, 'Verrouillage anti-écho libéré.');
+  const targets = targetProviders.map((p) => p.name).join(', ');
 
   logEvent('sync', 'MUTEX_ACQUIRE', `Verrouillage anti-écho acquis. Source: <strong>${sourceProviderId || 'Globale'}</strong>`);
-  logEvent('sync', 'SYNC_DISPATCH', `Propagation vers <span class="highlight">${targets || 'aucune cible'}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${Math.round(state.zoom)})`);
+  logEvent('sync', 'SYNC_DISPATCH', `Propagation vers <span class="highlight">${targets}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${Math.round(state.zoom)})`);
 
-  PROVIDERS.forEach((p) => {
-    if (p.id === sourceProviderId) return; // Ne pas ré-impacter la carte source
-    if (!isPaneVisible(p.id)) return; // Ne synchroniser QUE les panneaux actuellement visibles
-
+  targetProviders.forEach((p) => {
     const wv = webviews.get(p.id);
-    if (!wv) return;
-
     const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+    lastAppliedView.set(p.id, snapshotView());
 
     if (p.id === 'bing') {
       // Pour Bing Maps, tenter setView en premier, puis update-url, avec repli sécurisé sur loadURL
@@ -526,13 +570,9 @@ function synchronizeViews(sourceProviderId = null) {
     }
   });
 
-  showToast(`Synchronisé sur ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${Math.round(state.zoom)})`);
-
-  // Libération du Mutex après stabilisation
-  setTimeout(() => {
-    state.isApplyingSync = false;
-    logEvent('sync', 'MUTEX_RELEASE', 'Verrouillage anti-écho libéré.');
-  }, 400);
+  if (!onlyIds) {
+    showToast(`Synchronisé sur ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${Math.round(state.zoom)})`);
+  }
 }
 
 /* ==========================================================================
@@ -553,11 +593,12 @@ function setGlobalLayer(newLayer, triggerSync = true) {
   logEvent('sync', 'LAYER_SWITCH', `Bascule globale vers le mode <span class="highlight">${newLayer === 'satellite' ? 'IMAGERIE SATELLITE' : 'PLAN VECTORIEL'}</span>`);
 
   if (triggerSync) {
-    state.isApplyingSync = true;
+    acquireSyncLock(600, 'Verrouillage calque libéré.');
     PROVIDERS.forEach((p) => {
       const wv = webviews.get(p.id);
       if (!wv) return;
       const targetUrl = p.getUrl(state.lat, state.lng, state.zoom, state.layer);
+      lastAppliedView.set(p.id, snapshotView());
 
       if (p.id === 'google') {
         try {
@@ -591,11 +632,6 @@ function setGlobalLayer(newLayer, triggerSync = true) {
     });
 
     showToast(`Mode ${newLayer === 'satellite' ? 'Imagerie Satellite' : 'Plan Vectoriel'} activé`);
-
-    setTimeout(() => {
-      state.isApplyingSync = false;
-      logEvent('sync', 'MUTEX_RELEASE', 'Verrouillage calque libéré.');
-    }, 600);
   }
 }
 
@@ -623,8 +659,8 @@ function setLayout(layoutMode) {
   state.currentLayout = layoutMode;
   logEvent('system', 'LAYOUT_CHANGE', `Changement de disposition : <strong>${layoutMode.toUpperCase()}</strong>`);
 
-  // Mise à jour de la classe CSS du conteneur
-  elements.viewsContainer.className = `views-container layout-${layoutMode}`;
+  // Mise à jour de la classe CSS du conteneur (en conservant l'état du réticule)
+  elements.viewsContainer.className = `views-container layout-${layoutMode}${state.crosshairVisible ? ' show-crosshair' : ''}`;
 
   // Mise à jour des boutons de layout
   document.querySelectorAll('.layout-btn').forEach((btn) => {
@@ -636,6 +672,7 @@ function setLayout(layoutMode) {
 
 function updatePanesVisibility() {
   const allPanes = Array.from(document.querySelectorAll('.map-pane'));
+  const wasHidden = new Set(allPanes.filter((p) => p.classList.contains('hidden-pane')).map((p) => p.dataset.providerId));
 
   if (state.currentLayout === 'single') {
     allPanes.forEach((pane) => {
@@ -651,6 +688,15 @@ function updatePanesVisibility() {
     allPanes.forEach((pane, idx) => {
       pane.classList.toggle('hidden-pane', idx >= 4);
     });
+  }
+
+  // B3 : les panneaux qui redeviennent visibles peuvent afficher une position périmée
+  const stale = allPanes
+    .map((p) => p.dataset.providerId)
+    .filter((id) => wasHidden.has(id) && isPaneVisible(id) && viewDiffersFromState(lastAppliedView.get(id)));
+  if (stale.length > 0) {
+    logEvent('sync', 'RESYNC_VISIBLE', `Panneaux redevenus visibles à resynchroniser : <strong>${stale.join(', ')}</strong>`);
+    synchronizeViews(null, stale);
   }
 }
 
@@ -779,26 +825,53 @@ function loadBookmarks() {
     try {
       bookmarks = JSON.parse(saved);
     } catch (e) {
-      bookmarks = DEFAULT_BOOKMARKS;
+      bookmarks = DEFAULT_BOOKMARKS.map((b) => ({ ...b }));
     }
   } else {
-    bookmarks = DEFAULT_BOOKMARKS;
+    bookmarks = DEFAULT_BOOKMARKS.map((b) => ({ ...b }));
   }
   renderBookmarksList();
 }
 
+function saveBookmarks() {
+  try {
+    localStorage.setItem('multimap_bookmarks', JSON.stringify(bookmarks));
+  } catch (e) {
+    showToast('Impossible d\'enregistrer les repères');
+  }
+}
+
 function renderBookmarksList() {
   elements.bookmarksList.innerHTML = '';
-  bookmarks.forEach((b) => {
+  bookmarks.forEach((b, index) => {
     const item = document.createElement('div');
     item.className = 'bookmark-item';
-    item.innerHTML = `
-      <span>📌</span>
-      <span style="flex: 1;">${b.name}</span>
-      <span style="color: var(--text-dim); font-size: 10px;">z${b.zoom}</span>
-    `;
+
+    // textContent uniquement : les noms sont saisis par l'utilisateur
+    const icon = document.createElement('span');
+    icon.textContent = '📌';
+    const name = document.createElement('span');
+    name.className = 'bookmark-name';
+    name.textContent = b.name;
+    name.title = b.name;
+    const zoom = document.createElement('span');
+    zoom.className = 'bookmark-zoom';
+    zoom.textContent = `z${Math.round(b.zoom)}`;
+    const del = document.createElement('button');
+    del.className = 'bookmark-delete';
+    del.title = 'Supprimer ce repère';
+    del.textContent = '✕';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      bookmarks.splice(index, 1);
+      saveBookmarks();
+      renderBookmarksList();
+      logEvent('system', 'BOOKMARK_DELETE', `Repère supprimé : "${escapeHtml(b.name)}"`);
+    });
+
+    item.append(icon, name, zoom, del);
     item.addEventListener('click', () => {
-      logEvent('system', 'BOOKMARK_CLICK', `Chargement du favori : "${b.name}" -> [${b.lat}, ${b.lng}] (Zoom ${b.zoom})`);
+      logEvent('system', 'BOOKMARK_CLICK', `Chargement du favori : "${escapeHtml(b.name)}" -> [${b.lat}, ${b.lng}] (Zoom ${b.zoom})`);
       jumpToCoordinates(b.lat, b.lng, b.zoom);
       elements.bookmarksDropdown.classList.add('hidden');
     });
@@ -806,8 +879,24 @@ function renderBookmarksList() {
   });
 }
 
-function addCurrentAsBookmark() {
-  const name = prompt('Nom du repère pour cette position :', `Position ${state.lat.toFixed(3)}, ${state.lng.toFixed(3)}`);
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// window.prompt() n'existe pas dans Electron : saisie inline dans le dropdown (B2)
+function showBookmarkForm() {
+  elements.bookmarkAddForm.classList.remove('hidden');
+  elements.bookmarkNameInput.value = `Position ${state.lat.toFixed(3)}, ${state.lng.toFixed(3)}`;
+  elements.bookmarkNameInput.focus();
+  elements.bookmarkNameInput.select();
+}
+
+function hideBookmarkForm() {
+  elements.bookmarkAddForm.classList.add('hidden');
+}
+
+function addCurrentAsBookmark(rawName) {
+  const name = String(rawName || '').trim();
   if (!name) return;
 
   bookmarks.push({
@@ -817,9 +906,10 @@ function addCurrentAsBookmark() {
     zoom: state.zoom
   });
 
-  localStorage.setItem('multimap_bookmarks', JSON.stringify(bookmarks));
+  saveBookmarks();
   renderBookmarksList();
-  logEvent('system', 'BOOKMARK_ADD', `Nouveau repère sauvegardé : "${name}" [${state.lat.toFixed(4)}, ${state.lng.toFixed(4)}]`);
+  hideBookmarkForm();
+  logEvent('system', 'BOOKMARK_ADD', `Nouveau repère sauvegardé : "${escapeHtml(name)}" [${state.lat.toFixed(4)}, ${state.lng.toFixed(4)}]`);
   showToast(`Repère "${name}" enregistré !`);
 }
 
@@ -872,7 +962,7 @@ function setupEventListeners() {
   // Réticule central
   elements.btnToggleCrosshair.addEventListener('click', () => {
     state.crosshairVisible = !state.crosshairVisible;
-    elements.crosshairOverlay.classList.toggle('hidden', !state.crosshairVisible);
+    elements.viewsContainer.classList.toggle('show-crosshair', state.crosshairVisible);
     elements.btnToggleCrosshair.classList.toggle('active', state.crosshairVisible);
     logEvent('system', 'CROSSHAIR', `Réticule central d'alignement : ${state.crosshairVisible ? 'AFFICHÉ' : 'MASQUÉ'}`);
   });
@@ -896,9 +986,24 @@ function setupEventListeners() {
   // Favoris
   elements.btnBookmarksMenu.addEventListener('click', (e) => {
     e.stopPropagation();
+    hideBookmarkForm();
     elements.bookmarksDropdown.classList.toggle('hidden');
   });
-  elements.btnAddBookmark.addEventListener('click', addCurrentAsBookmark);
+  elements.btnAddBookmark.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (elements.bookmarkAddForm.classList.contains('hidden')) {
+      showBookmarkForm();
+    } else {
+      hideBookmarkForm();
+    }
+  });
+  elements.bookmarkAddForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    addCurrentAsBookmark(elements.bookmarkNameInput.value);
+  });
+  elements.bookmarkNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') hideBookmarkForm();
+  });
 
   // Recharger tout
   elements.btnReloadAll.addEventListener('click', () => {
