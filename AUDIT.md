@@ -20,7 +20,7 @@
 | 15/11/2026 | Q2 (geo.js), Q3 (logique fournisseur dans providers.js : consentement, CSS, purge stockage ; couche globale via synchronizeViews), P3 (option start:gpu), D1 (README, statut de la spec), volet Yandex replié automatiquement | `59216a2` |
 | 15/11/2026 | F1 (session restaurée), F5 (renommage, export/import GeoJSON), F6 (clavier dans les suggestions, Nominatim via le processus principal à 1 req/s), F7 (formats de copie), F10 (raccourci Bureau), F3 (verrou par panneau), F4 (OpenStreetMap, grille au choix), F8 (curseur miroir), F9 (zoom décimal) ; correctifs : plus de carte maître implicite (dérive), lecture des coordonnées Yandex/Apple commençant par 2, position rapportée par Yandex corrigée du volet, Bing (plus grande instance MapLibre), journal Chromium réduit, test de chargement de l'interface | `3b3d5a2` |
 | 15/11/2026 | P3 : accélération matérielle active par défaut (validée), npm run start:cpu en secours ; Bing aligné sur le centre du panneau (barre de recherche) ; .gitattributes (LF) | `4d41d29` |
-| 15/11/2026 | F4 (suite) : fonds IGN Géoplateforme (Plan IGN v2, orthophotos) et Esri (Street Map, World Imagery) via une page de carte locale Leaflet | à venir |
+| 15/11/2026 | F4 (suite) : fonds IGN Géoplateforme (Plan IGN v2, orthophotos) et Esri (Street Map, World Imagery) via une page de carte locale Leaflet | `c8fa249` |
 
 Reste en suspens : Yandex sans rechargement (besoin d'inspecter la page).
 
