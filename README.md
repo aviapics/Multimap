@@ -1,137 +1,254 @@
-# 🧭 MultiMap Desktop — Windows
+# MultiMap Desktop
 
-Application de bureau (Electron) qui affiche et synchronise simultanément **Google Maps**, **Bing Maps**, **Apple Plans**, **Yandex Maps**, **OpenStreetMap**, ainsi que les fonds **IGN** (Géoplateforme), **Esri** et **Sentinel-2**, pour comparer les fournisseurs au même endroit, à la même échelle.
+Compare eight online maps side by side, always on the same place and at the same scale.
 
-![MultiMap Icon](./src/icon.png)
+MultiMap is a Windows desktop app (Electron) that shows **Google Maps**, **Bing Maps**, **Apple Maps**, **Yandex Maps**, **OpenStreetMap**, **IGN**, **Esri** and **Sentinel-2** together. Move one map and the others follow.
 
----
+![Google, Bing, Apple and Yandex on the Eiffel Tower](docs/screenshots/grid-map.jpg)
 
-## 🚀 Fonctionnalités
+## Contents
 
-- **Synchronisation position + zoom** : déplacez ou zoomez sur n'importe quelle carte, les autres suivent.
-  - Bing et Apple sont déplacés **sans rechargement** (API de la page : MapLibre GL pour Bing, MapKit JS pour Apple), OpenStreetMap aussi (position dans le fragment `#map=` de l'URL), ainsi que IGN et Esri (affichés par une page de carte locale, voir ci-dessous).
-  - Zoom décimal conservé (16.5) pour les cartes qui l'acceptent.
-  - 🔓 / 🔒 dans la barre d'un panneau : **désynchroniser temporairement** une carte ; elle se recale au déverrouillage.
-  - Google et Yandex sont rechargés **une seule fois par geste**, au relâchement de la souris.
-- **Bascule Plan / Satellite** globale, depuis la barre d'outils ou depuis l'interface native de n'importe quelle carte.
-- **Dispositions** :
-  - 📑 **Onglets** (une carte à la fois) — cliquer un onglet en mode grille bascule sur cette carte
-  - ▥ / ▤ **Duo vertical / horizontal** — choix des deux cartes affichées via le menu de chaque panneau (mémorisé)
-  - ⊞ **Grille 2×2** — 4 cartes au choix parmi 8, via le menu de chaque panneau (mémorisé)
-  - Une carte qui redevient visible est automatiquement recalée sur la position courante.
-- **Recherche** d'adresses et de lieux via OpenStreetMap Nominatim : suggestions automatiques, navigation au clavier (↑ ↓ Entrée Échap), au plus 1 requête/s conformément à la politique d'usage de Nominatim.
-- **Coordinate search**, in the same search bar; recognized coordinates appear as a suggestion (Enter or click):
-  - decimal: `48.8584, 2.2945`, `48,8584 2,2945`, `48,8584; 2,2945`, `48.8584 N, 2.2945 E` (`O` is accepted for west)
-  - degrees-minutes-seconds or decimal minutes: `48°51'30.2"N 2°17'40.2"E`, `48 51 30.2 N 2 17 40.2 E`, `48°51.504'N 2°17.67'E`
-  - `geo:` URIs, full Google Maps and OpenStreetMap links (shortened links are not supported)
-- **Réticule** au centre de chaque carte, pour comparer l'alignement au pixel près.
-- **Curseur miroir** (🖱️) : un point indique sur les autres cartes l'endroit survolé.
-- **Map only** (🖼️): hides each site's own interface (search box, buttons, panels) and keeps the map and its copyright notices. Place names and shops drawn inside the map itself remain. Place cards, Street View, directions and sign-in are not reachable while it is on.
-- **Favoris** : lieux préconfigurés, ajout de la position courante, renommage (✎) et suppression (✕) au survol, **export / import GeoJSON**.
-- **Copie des coordonnées** : clic sur le badge `lat, lng` ; **clic droit** pour les autres formats (degrés-minutes-secondes, lien Google Maps, lien OpenStreetMap, URI `geo:`).
-- **Session mémorisée** : position, zoom, couche, disposition, carte affichée, sync, réticule et mode carte seule sont restaurés au lancement.
-- **Volet latéral de Yandex** replié automatiquement pour que la carte occupe tout son panneau.
-- **Console d'événements** (Ctrl+L) : mouvements, synchronisations, chargements — utile pour diagnostiquer.
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Installation](#installation)
+- [Usage](#usage)
+- [How synchronization works](#how-synchronization-works)
+- [Maps and data sources](#maps-and-data-sources)
+- [Tests](#tests)
+- [Project structure](#project-structure)
+- [Known limitations](#known-limitations)
+- [Security and privacy](#security-and-privacy)
 
-### ⌨️ Raccourcis
+## Features
 
-Actifs même quand le focus est dans une carte.
+### Maps
 
-| Raccourci | Action |
-|---|---|
-| Ctrl+K | Recherche |
-| Ctrl+L | Console d'événements |
-| Ctrl+1 … Ctrl+8 | Afficher Google / Bing / Apple / Yandex / OpenStreetMap / IGN / Esri / Sentinel-2 |
-| F11 / Échap | Plein écran (barres masquées) / quitter |
-| F12 | DevTools de la carte qui a le focus (ou de l'interface) |
+- **Synchronized position and zoom.** Drag or zoom any map, the others follow. Decimal zoom levels are kept when every visible map supports them.
+- **Map / Satellite switch** for all maps at once.
+- **Four layouts**: one map at a time, two side by side, two stacked, or a 2×2 grid. Each pane has a menu to choose its map.
+- **Map only mode** (🖼️, on by default): hides the search boxes, buttons and panels of each site. The map and its copyright notices stay. Turn it off to reach place cards, Street View, directions or sign-in.
+- **Active fires** (🔥): fires detected by satellite over the last 24 hours or 7 days, from NASA FIRMS, drawn on top of every map.
+- **Unsync a pane** (🔓) to look elsewhere with one map, then lock it back.
 
----
+### Tools
 
-## 🛠️ Installation et démarrage
+- **Search** for an address or a place (OpenStreetMap Nominatim), with keyboard navigation.
+- **Coordinate search** in the same field. Accepted formats:
 
-Prérequis : Windows 10/11, [Node.js](https://nodejs.org/) 18 ou plus.
+  | Format | Example |
+  |---|---|
+  | Decimal | `48.8584, 2.2945` or `48,8584 2,2945` |
+  | Hemisphere letters | `48.8584 N, 2.2945 E` (`O` is accepted for west) |
+  | Degrees, minutes, seconds | `48°51'30.2"N 2°17'40.2"E` or `48 51 30.2 N 2 17 40.2 E` |
+  | Decimal minutes | `48°51.504'N 2°17.67'E` |
+  | Links | `geo:` URIs, full Google Maps and OpenStreetMap URLs |
+
+- **Copy coordinates**: click the coordinates to copy them, right-click for DMS, Google Maps link, OpenStreetMap link or `geo:` URI.
+- **Crosshair** (🎯) at the center of each map, to compare alignment.
+- **Mirror cursor** (🖱️): the point under the mouse is shown on the other maps.
+- **Bookmarks** (⭐): add, rename, delete, import and export as GeoJSON.
+- **Event console** (📜): moves, synchronizations and page loads, useful for troubleshooting.
+- **Saved session**: position, layer, layout, pane choices and toggles come back at the next launch.
+
+## Screenshots
+
+**Satellite view.** The Giza pyramids in Google, Bing, Apple and Yandex imagery.
+
+![Satellite imagery of the Giza pyramids in four maps](docs/screenshots/grid-satellite.jpg)
+
+**Open maps.** OpenStreetMap, IGN, Esri and Sentinel-2 over Annecy.
+
+![OpenStreetMap, IGN, Esri and Sentinel-2 over Annecy](docs/screenshots/grid-open-maps.jpg)
+
+**Active fires.** NASA FIRMS detections of the last 7 days over central Africa.
+
+![NASA FIRMS fire detections drawn on four maps](docs/screenshots/fires.jpg)
+
+**Coordinate search** in a two-map layout.
+
+![Coordinates typed in degrees, minutes and seconds](docs/screenshots/search.jpg)
+
+**Map only mode turned off**, with the interface of each site.
+
+![The four sites with their own search boxes and buttons](docs/screenshots/site-interfaces.jpg)
+
+## Installation
+
+Requirements: Windows 10 or 11, and [Node.js](https://nodejs.org/) 22 or later.
 
 ```bash
+git clone https://github.com/aviapics/Multimap.git
+cd Multimap
 npm install
-npm start          # lancement normal (accélération matérielle / GPU active)
-npm run start:cpu  # secours : rendu sans GPU, si l'affichage pose problème
-npm test           # tests unitaires (node:test, sans dépendance)
-npm run shortcut   # crée un raccourci « MultiMap » sur le Bureau (lancement sans terminal)
+npm start
 ```
 
-Raccourci de secours sans GPU : `powershell -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1 -Cpu`.
+| Command | Purpose |
+|---|---|
+| `npm start` | Start the app |
+| `npm run start:cpu` | Start without GPU acceleration, if the display is wrong |
+| `npm run shortcut` | Create a desktop shortcut |
+| `npm test` | Unit tests |
+| `npm run test:sites` | End-to-end tests on the real map sites |
+| `npm run screenshots` | Regenerate the screenshots of this page |
 
----
+For a desktop shortcut without GPU acceleration:
 
-## ⚙️ Fonctionnement de la synchronisation
-
-1. **Détection** : l'hôte lit l'URL de chaque carte (événements `did-navigate*` d'Electron + un polling `getURL()` de secours) et la décode avec `parseUrl` du fournisseur.
-2. **Carte maître** : seule la carte avec laquelle vous avez réellement interagi (clic, molette, touches de navigation) pilote les autres.
-3. **Propagation** : chaque autre carte visible reçoit la vue, via son API in-page si elle existe (`applyViewScript`), sinon via son URL (`getUrl`).
-4. **Anti-écho** : une carte synchronisée est « en attente » ; ses URL sont ignorées jusqu'à ce qu'elle affiche la vue envoyée (ou interaction de votre part, ou 4 s).
-
----
-
-## ⚠️ Limitations connues
-
-- **Google n'a pas d'API publique** sur maps.google.com : il est rechargé à chaque synchronisation, et ne publie sa position qu'à la fin d'un mouvement. Il ne peut donc pas être suivi « en direct ».
-- **Yandex** est encore rechargé (objet carte de la page non identifié).
-- **OpenStreetMap** n'a pas d'imagerie satellite : il reste en Plan quand les autres passent en Satellite.
-- Le **curseur miroir** suppose des cartes centrées sur leur panneau : il est décalé sur une carte dont un volet latéral est ouvert (volet « Rechercher » d'Apple).
-- Les formats d'URL des fournisseurs peuvent changer sans préavis : `npm test` contient des URL de référence par fournisseur ; ajoutez-y une URL réelle quand un format évolue.
-- **Accélération matérielle** : active par défaut (validée le 15/11/2026). Si l'affichage devient incorrect après une mise à jour du pilote graphique ou d'Electron, `npm run start:cpu` rend tout par le CPU.
-- Le cookie de consentement Google (`SOCS`) est daté : si la page de consentement réapparaît, la redirection automatique sert de repli.
-
----
-
-## 📁 Architecture
-
-```
-Multimap/
-├── src/
-│   ├── main.js             # Processus principal : fenêtre, sessions, permissions, durcissement des webviews,
-│   │                       # raccourcis globaux, IPC (ouverture externe https, presse-papier)
-│   ├── preload.js          # Pont sandboxé window.multimap pour l'interface
-│   ├── webview-preload.js  # Preload des cartes : signalement des interactions, navigations demandées
-│   │                       # par l'hôte, capture de l'instance MapLibre (Bing)
-│   ├── geo.js              # Normalisation commune (latitude, longitude, zoom)
-│   ├── tiles/              # Page de carte locale (Leaflet) pour les fonds IGN et Esri
-│   ├── providers.js        # Un objet par fournisseur : getUrl / parseUrl / applyViewScript,
-│   │                       # sélecteurs de consentement, CSS injectée
-│   └── renderer/
-│       ├── index.html      # Interface (CSP stricte)
-│       ├── styles.css      # Thème et dispositions
-│       └── app.js          # État, synchronisation, dispositions, recherche, favoris, journal
-├── test/                   # Tests node:test (fournisseurs, géo, scripts in-page sur cartes simulées)
-├── AUDIT.md                # Audit du 15/11/2026 et suivi des corrections
-└── SPECIFICATIONS.md       # Vision initiale / backlog (ne décrit pas l'état actuel)
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1 -Cpu
 ```
 
-### Ajouter un fournisseur
+## Usage
 
-Ajouter un objet dans `PROVIDERS` (`src/providers.js`) avec au minimum `id`, `name`, `icon`, `getUrl(lat, lng, zoom, layer)` et `parseUrl(url)` (qui renvoie `{ lat, lng, zoom, layer, layerExplicit }`), puis des tests dans `test/providers.test.js`. `applyViewScript`, `consentSelectors`, `guestCss`, `guestScript`, `fractionalZoom` et `supportsSatellite` sont optionnels.
+Shortcuts work even when a map has the focus.
 
----
+| Shortcut | Action |
+|---|---|
+| `Ctrl+K` | Search |
+| `Ctrl+L` | Event console |
+| `Ctrl+1` … `Ctrl+8` | Show Google, Bing, Apple, Yandex, OpenStreetMap, IGN, Esri or Sentinel-2 alone |
+| `F11` / `Esc` | Enter / leave full screen |
+| `F12` | Developer tools of the focused map, or of the interface |
 
-## 🗺️ Formats d'URL
+In the search results, use `↑` `↓` `Enter` `Esc`.
 
-| Fournisseur | Satellite | Coordonnées | Sans rechargement |
-| :--- | :--- | :--- | :--- |
-| **Google Maps** | `/data=!3m2!1e3!4b1` | `@lat,lng,zoomz` (ou altitude `850a`, `1500m`) | — |
-| **Bing Maps** | `style=h` (a, h, b) | `cp=lat~lng&lvl=zoom` | MapLibre `jumpTo` |
-| **Apple Plans** | `t=k` (ou h) | `ll=lat,lng&z=zoom` | MapKit `setRegionAnimated` |
-| **Yandex Maps** | `l=sat,skl` | `ll=lng,lat` *(inversé)* `&z=zoom` | — |
-| **OpenStreetMap** | — | `#map=zoom/lat/lng` | Fragment d'URL |
-| **IGN** | Orthophotographies | page locale `#map=zoom/lat/lng&layer=` | Leaflet `setView` |
-| **Esri** | World Imagery | page locale `#map=zoom/lat/lng&layer=` | Leaflet `setView` |
-| **Sentinel-2** | Imagerie seule | page locale `#map=zoom/lat/lng&layer=` | Leaflet `setView` |
+## How synchronization works
 
-### Fonds IGN et Esri (page de carte locale)
+Each map runs in its own `<webview>`. The app reads the position of the map you are using and sends it to the others.
 
-Le Géoportail ne met pas son URL à jour pendant la navigation : plutôt que d'afficher les sites, l'app affiche directement leurs **tuiles** dans sa propre page ([src/tiles/](src/tiles/), avec [Leaflet](https://leafletjs.com)). Synchronisation parfaite et sans rechargement, sans bandeau ni volet, mais sans l'interface des sites.
+1. **Read.** The position comes from the page URL, or from the map object when the URL cannot be trusted (Apple).
+2. **Choose the leader.** Only the map you last touched drives the others. After a search or a bookmark, no map does.
+3. **Send.** Maps that expose their map object are moved without reloading. The others receive a new URL at the end of the gesture.
+4. **Ignore echoes.** A synchronized map is not listened to until it shows the view it was sent. A map at rest that does not show the common view receives it again, three times at most.
+5. **Correct offsets.** Some sites report a point that is not the center of the pane, for instance when a sidebar was collapsed. These offsets are measured and corrected.
 
-| Fond | Plan | Satellite | Conditions |
-| :--- | :--- | :--- | :--- |
-| IGN Géoplateforme | Plan IGN v2 | Orthophotographies | Données ouvertes (Licence Ouverte), sans clé, zoom natif jusqu'à 19 |
-| Esri | World Street Map | World Imagery | Conditions d'utilisation Esri (Master License Agreement), attribution « Powered by Esri » affichée |
-| Sentinel-2 cloudless (EOX) | — (imagerie seule) | Mosaïque annuelle sans nuages, ~10 m, millésime 2025 | CC BY-NC-SA 4.0 (usage non commercial), données Copernicus |
+| Map | Position format | Moved without reloading |
+|---|---|---|
+| Google Maps | `@lat,lng,16z`, or a distance such as `850m` in Satellite | No |
+| Bing Maps | `cp=lat~lng&lvl=16&style=r` | Yes, MapLibre GL |
+| Apple Maps | MapKit JS map object | Yes, MapKit JS |
+| Yandex Maps | `ll=lng,lat&z=16` (longitude first) | No |
+| OpenStreetMap | `#map=16/lat/lng` | Yes, URL fragment |
+| IGN, Esri, Sentinel-2 | `#map=16/lat/lng&layer=map` (local page) | Yes, Leaflet |
+
+Switching between Map and Satellite reloads Google, Bing, Apple and Yandex.
+
+### Adding a map
+
+Add an object to `PROVIDERS` in [`src/providers.js`](src/providers.js) with at least `id`, `name`, `icon`, `color`, `badge`, `defaultUrl`, `getUrl(lat, lng, zoom, layer)`, `parseUrl(url)` and `mapOnly`. The optional properties are described at the top of the file. The unit tests check every declared map automatically.
+
+## Maps and data sources
+
+IGN, Esri and Sentinel-2 are displayed by a local [Leaflet](https://leafletjs.com) page ([`src/tiles/`](src/tiles/)) that loads their tiles directly.
+
+| Source | Map | Satellite | Terms |
+|---|---|---|---|
+| IGN Géoplateforme | Plan IGN v2 | Aerial photos of France | Open data (Licence Ouverte) |
+| Esri | World Street Map | World Imagery | Esri terms of use, attribution displayed |
+| Sentinel-2 cloudless by EOX | Same imagery | Yearly cloudless mosaic, about 10 m per pixel | CC BY-NC-SA 4.0, non-commercial use |
+| NASA FIRMS | Active fire overlay | Active fire overlay | NASA open data, credit displayed |
+
+Google, Bing, Apple, Yandex and OpenStreetMap are their public websites, subject to their own terms. MultiMap is not affiliated with any of these services.
+
+### About the fire overlay
+
+Each point is a thermal anomaly seen by a satellite (MODIS, VIIRS). It can be a wildfire, but also agricultural burning, a gas flare or a volcano, and fires hidden by clouds are missed. **Do not use it for safety decisions.** Tiles are refreshed every 15 minutes.
+
+The overlay is hidden on an unsynced map, while synchronization is paused and while a map is being moved. The official FIRMS WMS service requires a key, so the app uses the tiles of the public FIRMS map. They need no key but are not a documented API and could change.
+
+## Tests
+
+### Unit tests
+
+```bash
+npm test
+```
+
+They need neither network nor display, and run in a few seconds.
+
+| File | Covers |
+|---|---|
+| `geo.test.js` | Coordinate parsing, normalization, projection, copy formats, GeoJSON |
+| `providers.test.js` | URL formats of each map, scripts run inside the pages, map only mode |
+| `sync-simulation.test.js` | The synchronization engine against simulated maps, see below |
+| `app-sync.test.js` | Synchronization rules, lost orders, saved session, search bar |
+| `fires.test.js` | Position of the fire tiles at every zoom level |
+| `tiles.test.js` | Local page for IGN, Esri and Sentinel-2 |
+| `main.test.js` | Allowed pages, permissions, shortcuts, geocoding |
+| `app-load.test.js` | The interface loads without error |
+| `ui-language.test.js` | No French text left in the interface |
+
+### Synchronization simulation
+
+Synchronization is what the app is for, so its engine is tested against simulated maps on a virtual clock ([`test-support/sync-simulator.js`](test-support/sync-simulator.js)). They reproduce the behavior observed on the real sites: slow pages, rounded or shifted positions, distances instead of zoom levels, requests that never answer.
+
+The tests move each of the eight maps in Map and Satellite and check that the seven others show the same place, zoom and layer. They then play random sessions of drags, zooms, jumps and layer changes. At the end of each session every map must be within 1.5 pixels of the others, and nothing may move any more.
+
+`npm test` plays 150 sessions. To play more:
+
+```bash
+SYNC_RUNS=20000 node --test test/sync-simulation.test.js
+```
+
+A failure prints its seed and the list of actions, and can be replayed exactly. When a site starts to behave differently, teach it to the simulator first, then fix the engine.
+
+### End-to-end tests
+
+```bash
+npm run test:sites                        # everything, about 8 minutes
+npm run test:sites -- --only=apple,yandex # some maps only
+npm run test:sites -- --only=app          # interface checks only
+```
+
+They run the real app, in a hidden window with a temporary profile, on the real sites. For each map, in Map and Satellite, in the grid and full size, they check that:
+
+- the center of the pane is within 4 pixels of the requested point, at the right scale;
+- no button, field or panel of the site is visible in map only mode, and the copyright notice is;
+- dragging the map moves the others to the same place.
+
+They also cover search, layouts, toggles, the toolbar at several window widths and the fire overlay. A report and screenshots are written to `e2e/output/`.
+
+These tests depend on third-party sites. A failure can mean that a site has changed, which is precisely what they are meant to detect.
+
+## Project structure
+
+```
+src/
+  main.js              Main process: window, permissions, shortcuts, geocoding
+  preload.js           Bridge between the interface and the main process
+  webview-preload.js   Runs in each map page: reports user interactions
+  geo.js               Coordinates, projection, formats
+  providers.js         One object per map: URLs, page scripts, map only selectors
+  fires.js             NASA FIRMS tile geometry
+  tiles/               Local Leaflet page for IGN, Esri and Sentinel-2
+  renderer/            Interface: HTML, CSS and synchronization engine (app.js)
+test/                  Unit tests
+test-support/          Fake DOM and map simulator used by the unit tests
+e2e/                   Tests on the real sites, README screenshots
+scripts/               Desktop shortcut
+.claude/               Claude Code agents and development loop
+```
+
+### Development loop
+
+With [Claude Code](https://claude.com/claude-code), `/dev-loop <task>` runs a developer agent, then an independent reviewer, then a validator that runs all the tests. Their findings go back to the developer until both report no error, and only then is the change committed.
+
+`AUDIT.md` is the code review with the list of fixes. `SPECIFICATIONS.md` is the initial vision, not the current state.
+
+## Known limitations
+
+- **Google and Yandex reload** at each synchronization, so they cannot follow a drag live.
+- **Place names and shops drawn inside a map** remain in map only mode.
+- **OpenStreetMap has no satellite imagery** and stays in Map view.
+- **Google Satellite and OpenStreetMap only display integer zoom levels.** All maps are aligned to an integer zoom while one of them is visible. If you zoom inside Google or Yandex, that map keeps its decimal zoom until you use another one, because correcting it would reload it under your mouse.
+- **Sites change without notice.** Run `npm run test:sites` when a map stops following or shows its buttons again.
+- **Zoom levels go from 2 to 20.** A map zoomed beyond is brought back to the limit.
+- **A move made while a map is still loading can be undone.** All maps stay on the same place.
+- Shortened Google Maps links (`maps.app.goo.gl`) are not recognized by the search bar.
+
+## Security and privacy
+
+- Map pages are isolated: no Node.js access, and all permissions except full screen are denied, including geolocation.
+- Links open in your browser, and only over HTTPS.
+- Searches are sent to OpenStreetMap Nominatim, at most one per second. Each map site receives the displayed position, as it would in a browser.
+- Bookmarks and session are stored on your computer only.
