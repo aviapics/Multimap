@@ -393,7 +393,8 @@ const PROVIDERS = [
     badge: 'Yandex',
     defaultUrl: 'https://yandex.com/maps/?ll=2.294500%2C48.858400&z=16&l=map',
     fractionalZoom: true, // z=16.5
-    mapOnly: { map: '.map-container canvas', keep: ['.app > footer', '.cookie-banner', '.gdpr-popup'] },
+    // Map drawn on a canvas in Plan, with <img> tiles in Satellite: target their common container
+    mapOnly: { map: '.ymaps3x0--map', keep: ['.app > footer', '.cookie-banner', '.gdpr-popup'] },
     consentSelectors: ['button[data-testid="gdpr-close"]', '.cookie-banner__button', '.gdpr-popup__button'],
     // Replie le volet latéral gauche (recherche) en cliquant sa flèche « ◂ » : un simple masquage CSS
     // laissait la place réservée (~420 px) et décalait le centre de la carte. Le bouton BASCULE le
