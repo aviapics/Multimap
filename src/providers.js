@@ -1,28 +1,28 @@
 /**
- * MultiMap Desktop — Définition des Fournisseurs Cartographiques
- * Chaque fournisseur définit ses templates d'URL, ses expressions régulières de parsing
- * et ses paramètres pour les vues Plan et Satellite.
+ * MultiMap Desktop — Definition of the map providers
+ * Each provider defines its URL templates, its parsing regular expressions
+ * and its parameters for the Map and Satellite views.
  *
- * parseUrl renvoie { lat, lng, zoom, layer, layerExplicit } ; layerExplicit vaut false quand
- * l'URL ne porte pas le paramètre de couche (la couche renvoyée n'est alors qu'une valeur par défaut).
+ * parseUrl returns { lat, lng, zoom, layer, layerExplicit }; layerExplicit is false when
+ * the URL does not carry the layer parameter (the returned layer is then only a default value).
  */
 
-// Normalisation commune (geo.js) : global MultiMapGeo dans l'interface, require() sous Node (tests)
+// Shared normalization (geo.js): MultiMapGeo global in the interface, require() in Node (tests)
 const Geo = (typeof module !== 'undefined' && typeof require === 'function') ? require('./geo.js') : MultiMapGeo;
 
 /*
- * Propriétés optionnelles propres à chaque fournisseur (Q3 : app.js et le preload restent génériques) :
- *  - consentSelectors : boutons de bannière cookies/RGPD à cliquer après chargement (sélecteurs précis
- *    uniquement : un sélecteur générique peut cliquer n'importe quel bouton de la page)
- *  - guestCss : CSS injectée dans la page de la carte (webview.insertCSS) à chaque chargement
- *  - guestScript : script exécuté dans la page à chaque chargement (ex. replier un volet) ; s'il renvoie
- *    un objet, l'hôte l'écrit dans le journal
- *  - urlCenterShiftPx : décalage (px, vers l'est) entre la position écrite dans l'URL du site et ce qui
- *    est réellement au centre ; l'hôte corrige les positions rapportées par cette carte (Yandex)
- *  - supportsSatellite : false si le site n'a pas d'imagerie satellite (la carte reste en Plan)
- *  - fractionalZoom : la carte accepte un zoom décimal (URL ou applyViewScript) ; sinon zoom entier (F9)
- *  - resetStorageOnLayerChange : purger le stockage du site avant un changement de couche
- *    (Google mémorise le mode satellite et le restaure sinon)
+ * Optional properties specific to each provider (Q3: app.js and the preload stay generic):
+ *  - consentSelectors: cookie/GDPR banner buttons to click after loading (precise selectors
+ *    only: a generic selector can click any button of the page)
+ *  - guestCss: CSS injected into the map page (webview.insertCSS) at each load
+ *  - guestScript: script run in the page at each load (e.g. collapse a sidebar); if it returns
+ *    an object, the host writes it to the log
+ *  - urlCenterShiftPx: offset (px, to the east) between the position written in the site's URL and what
+ *    is really at the center; the host corrects the positions reported by this map (Yandex)
+ *  - supportsSatellite: false if the site has no satellite imagery (the map stays in Map mode)
+ *  - fractionalZoom: the map accepts a decimal zoom (URL or applyViewScript); otherwise integer zoom (F9)
+ *  - resetStorageOnLayerChange: clear the site's storage before a layer change
+ *    (otherwise Google remembers the satellite mode and restores it)
  *  - readViewScript: script returning the view actually displayed at the center of the pane,
  *    { lat, lng, zoom }, or null. Polled by the host and preferred to the URL (Apple)
  *  - mapOnly: "map only" mode, see buildMapOnlyCss. { map, keep, hitArea, collapse, reveal }:
@@ -36,15 +36,15 @@ const Geo = (typeof module !== 'undefined' && typeof require === 'function') ? r
  */
 
 /*
- * applyViewScript(view) (optionnel) : renvoie un script exécuté dans la page de la carte
- * (webview.executeJavaScript) pour la déplacer SANS rechargement. Le script renvoie true en cas
- * de succès, false sinon ; l'hôte retombe alors sur la navigation par URL (rechargement).
- * view = { lat, lng, zoom } (zoom entier). La couche n'est jamais appliquée par ce chemin :
- * un changement de couche passe toujours par l'URL.
+ * applyViewScript(view) (optional): returns a script run in the map page
+ * (webview.executeJavaScript) to move it WITHOUT reload. The script returns true on
+ * success, false otherwise; the host then falls back to URL navigation (reload).
+ * view = { lat, lng, zoom } (integer zoom). The layer is never applied through this path:
+ * a layer change always goes through the URL.
  */
 
-// Recherche (et mise en cache dans window.__mmMap) d'un objet carte exposé dans la page,
-// reconnu par ses méthodes. Chaque propriété de window est lue sous try (getters piégés).
+// Searches for a map object exposed in the page (cached in window.__mmMap), recognized
+// by its methods. Each window property is read inside a try (booby-trapped getters).
 function findMapObjectSnippet(predicate) {
   return `
     const isMap = ${predicate};
@@ -59,11 +59,11 @@ function findMapObjectSnippet(predicate) {
 }
 
 /* --------------------------------------------------------------------------
-   Fonds de carte affichés par notre propre page locale (src/tiles/index.html, Leaflet) :
-   IGN Géoplateforme et Esri. Position dans le fragment : #map=zoom/lat/lng&layer=map|satellite
+   Base maps shown by our own local page (src/tiles/index.html, Leaflet):
+   IGN Géoplateforme and Esri. Position in the fragment: #map=zoom/lat/lng&layer=map|satellite
    -------------------------------------------------------------------------- */
-// Adresse absolue de la page locale, résolue depuis l'interface (src/renderer/index.html).
-// Hors navigateur (tests), une adresse fictive suffit : seul le fragment est lu.
+// Absolute address of the local page, resolved from the interface (src/renderer/index.html).
+// Outside a browser (tests), a dummy address is enough: only the fragment is read.
 const TILE_PAGE_URL = (typeof location !== 'undefined' && location.protocol === 'file:')
   ? new URL('../tiles/index.html', location.href).href
   : 'file:///multimap/src/tiles/index.html';
@@ -83,7 +83,7 @@ function parseTilePageUrl(url) {
   };
 }
 
-// Déplacement direct de la carte Leaflet de la page locale (sans animation)
+// Direct move of the Leaflet map of the local page (without animation)
 const tilePageApplyView = ({ lat, lng, zoom }) => `
   (function() {
     try {
@@ -94,12 +94,12 @@ const tilePageApplyView = ({ lat, lng, zoom }) => `
     } catch (e) { return false; }
   })()`;
 
-// Google Satellite : constante de conversion distance (m) → zoom par défaut, en attendant le
-// calibrage par l'hôte (850 m = zoom 16 à 48,85° pour la taille de fenêtre d'origine).
+// Google Satellite: default distance (m) → zoom conversion constant, until the host
+// calibrates it (850 m = zoom 16 at 48.85° for the original window size).
 const GOOGLE_ALTITUDE_K = 84670000;
 const googleCosLat = (lat) => Math.max(0.08, Math.cos(Math.max(-85, Math.min(85, lat)) * Math.PI / 180));
 
-// Constante K qui fait correspondre une distance Google au zoom réellement affiché
+// Constant K that makes a Google distance match the zoom really displayed
 function googleAltitudeK(distance, zoom, lat) {
   return distance * Math.pow(2, zoom) / googleCosLat(lat);
 }
@@ -137,8 +137,8 @@ const PROVIDERS = [
     color: '#4285F4',
     badge: 'Google',
     defaultUrl: 'https://www.google.com/maps/@48.8584,2.2945,16z?entry=ttu',
-    // Plan : zoom décimal (16.5z). Satellite : Google affiche le zoom ENTIER même si on lui envoie
-    // 17.3z (constaté le 15/11/2026 : rapport d'échelle 2^0,3 avec Esri au même zoom).
+    // Map: decimal zoom (16.5z). Satellite: Google displays the INTEGER zoom even when it is sent
+    // 17.3z (observed on 2026-11-15: scale ratio of 2^0.3 with Esri at the same zoom).
     fractionalZoom: (layer) => layer !== 'satellite',
     resetStorageOnLayerChange: true,
     mapOnly: { map: 'canvas', keep: ['[role="contentinfo"]', 'img[src*="mapslogo"]'] },
@@ -149,7 +149,7 @@ const PROVIDERS = [
       'button[jsname="b3VHJd"]'
     ],
     getUrl: (lat, lng, zoom, layer) => {
-      // Zoom entier en Satellite (Google n'y affiche pas de zoom décimal), décimal en Plan
+      // Integer zoom in Satellite (Google does not display decimal zooms there), decimal in Map
       const z = layer === 'satellite' ? Geo.urlZoom(zoom) : Geo.urlZoomFine(zoom);
       if (layer === 'satellite') {
         // Force explicitement l'imagerie satellite orthophoto 2D
@@ -161,23 +161,23 @@ const PROVIDERS = [
     },
     // Same view under another address, when the first request stayed unanswered
     retryUrl: (url) => `${url}&retry=${Date.now()}`,
-    // opts.altitudeK : constantes calibrées par l'hôte, par unité ({ a, m }) — voir plus bas
+    // opts.altitudeK: constants calibrated by the host, per unit ({ a, m }), see below
     parseUrl: (url, opts) => {
       // Street View and photos ("@lat,lng,3a,75y,30h,90t/data=!3m7!1e1...") are not a map: no view to read
       // there. The first !1e is the kind of view, later ones can be overlays.
       const kind = url.match(/!1e(\d+)/);
       if (!(kind && kind[1] === '3') && /@-?[\d.]+,-?[\d.]+,[\d.]+a,[\d.]+y/.test(url)) return null;
 
-      // Détection de la couche Satellite
+      // Satellite layer detection
       const isSat = url.includes('!1e3') || url.includes('t=k') || url.includes('t=h');
       let altitude = null;
       let altitudeUnit = null;
 
-      // Extraction des coordonnées après le symbole @
+      // Coordinates extracted after the @ sign
       // Couvre:
       // - Mode Plan: @48.8584,2.2945,16z
       // - Mode Satellite Altitude: @48.8584,2.2945,850a,35y,0h,0t/data=!3m2!1e3!4b1
-      // - Mode Satellite Mètres: @48.8584,2.2945,1500m/data=!3m2!1e3!4b1
+      // - Satellite mode in meters: @48.8584,2.2945,1500m/data=!3m2!1e3!4b1
       // - Sans zoom explicite: @48.8584,2.2945/data=...
       const atMatch = url.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:,([^\s?#/]+))?/);
       if (atMatch) {
@@ -188,15 +188,15 @@ const PROVIDERS = [
         if (atMatch[3]) {
           const param = atMatch[3];
 
-          // 1. Zoom classique avec 'z' (ex: 16z ou 16.5z)
+          // 1. Classic zoom with 'z' (e.g. 16z or 16.5z)
           const zMatch = param.match(/^(\d+(?:\.\d+)?)z/);
           if (zMatch) {
             zoom = parseFloat(zMatch[1]);
           } else {
-            // 2. Distance en mètres avec 'a' (altitude caméra) ou 'm' (ex: 850a ou 1500m).
-            //    zoom = log2(K × cos(lat) / distance). K dépend de la TAILLE DU PANNEAU (la distance
-            //    affichée couvre la hauteur de la vue) : l'hôte la calibre à chaque synchronisation
-            //    (zoom envoyé connu ↔ distance réécrite par Google) et la passe dans opts.altitudeK.
+            // 2. Distance in meters with 'a' (camera altitude) or 'm' (e.g. 850a or 1500m).
+            //    zoom = log2(K × cos(lat) / distance). K depends on the PANE SIZE (the displayed
+            //    distance covers the height of the view): the host calibrates it at each synchronization
+            //    (known zoom sent ↔ distance rewritten by Google) and passes it in opts.altitudeK.
             const altMatch = param.match(/^(\d+(?:\.\d+)?)([am])/);
             if (altMatch) {
               const alt = parseFloat(altMatch[1]);
@@ -207,7 +207,7 @@ const PROVIDERS = [
                 zoom = Math.max(Geo.MIN_READ_ZOOM, Math.min(Geo.MAX_READ_ZOOM, Math.log2((K * googleCosLat(lat)) / alt)));
               }
             } else {
-              // 3. Simple nombre de zoom sans suffixe
+              // 3. Plain zoom number without suffix
               const numMatch = param.match(/^(\d+(?:\.\d+)?)/);
               if (numMatch) {
                 const val = parseFloat(numMatch[1]);
@@ -225,13 +225,13 @@ const PROVIDERS = [
           layerExplicit: true
         };
         if (altitude !== null) {
-          result.altitude = altitude;       // distance brute, pour le calibrage par l'hôte
+          result.altitude = altitude;       // raw distance, for the calibration by the host
           result.altitudeUnit = altitudeUnit;
         }
         return result;
       }
 
-      // Repli: Coordonnées dans les paramètres protobuf (!3d<lat>!4d<lng>)
+      // Fallback: coordinates in the protobuf parameters (!3d<lat>!4d<lng>)
       const dMatch = url.match(/!3d(-?\d+(?:\.\d+)?)[^!]*!4d(-?\d+(?:\.\d+)?)/);
       if (dMatch) {
         const rawLat = parseFloat(dMatch[1]);
@@ -255,8 +255,8 @@ const PROVIDERS = [
     defaultUrl: 'https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16&style=r',
     fractionalZoom: true, // lvl=16.5 et MapLibre jumpTo
     mapOnly: { map: '#mapContainer .maplibregl-canvas', keep: ['.copyright-widget', '#bnp_container'], collapse: ['#pageHeader'] },
-    // Mesure, à chaque chargement, l'écart entre le centre de la zone de carte (sous la barre de
-    // recherche) et le centre du panneau : sert à corriger la position rapportée par Bing.
+    // Measures, at each load, the offset between the center of the map area (under the search
+    // bar) and the center of the pane: used to correct the position reported by Bing.
     guestScript: `
       new Promise((resolve) => {
         let tries = 0;
@@ -280,11 +280,11 @@ const PROVIDERS = [
       const style = layer === 'satellite' ? 'h' : 'r'; // h = aerial hybrid, r = road
       return `https://www.bing.com/maps?cp=${lat.toFixed(6)}~${lng.toFixed(6)}&lvl=${z}&style=${style}`;
     },
-    // bing.com/maps rend avec MapLibre GL : instance capturée par le preload invité dans
-    // window.__mmMap, déplacée avec jumpTo (sans animation). Le zoom MapLibre (tuiles 512 px)
-    // est en général décalé d'un cran par rapport au lvl de l'URL (tuiles 256 px) : le décalage
-    // est mesuré sur la carte (lvl courant de l'URL − getZoom()), borné à 0 ou 1.
-    // Repli historique : API Bing Maps V8 (Microsoft.Maps, setView), puis URL.
+    // bing.com/maps renders with MapLibre GL: instance captured by the guest preload in
+    // window.__mmMap, moved with jumpTo (without animation). The MapLibre zoom (512 px tiles)
+    // is generally one level away from the lvl of the URL (256 px tiles): the offset
+    // is measured on the map (current lvl of the URL − getZoom()), bounded to 0 or 1.
+    // Older fallback: Bing Maps V8 API (Microsoft.Maps, setView), then URL.
     applyViewScript: ({ lat, lng, zoom }) => `
       (function() {
         try {
@@ -293,12 +293,12 @@ const PROVIDERS = [
             const m = String(location.href).match(/[?&]lvl=([0-9.]+)/);
             let offset = m ? Math.round(parseFloat(m[1]) - ml.getZoom()) : 1;
             if (!(offset === 0 || offset === 1)) offset = 1;
-            // Remet la surface de dessin à la taille du panneau (sinon carte tronquée si le panneau
-            // a changé de taille sans que MapLibre le voie)
+            // Brings the drawing surface back to the size of the pane (the map is cut off if the pane
+            // was resized without MapLibre noticing)
             if (typeof ml.resize === 'function') ml.resize();
             const target = { center: [${Number(lng)}, ${Number(lat)}], zoom: ${Number(zoom)} - offset };
-            // MapLibre centre sur SON conteneur, qui commence sous la barre de recherche de Bing :
-            // on place la cible au centre du PANNEAU (là où est le réticule) grâce à l'option offset.
+            // MapLibre centers on ITS container, which starts under Bing's search bar:
+            // the target is placed at the center of the PANE (where the crosshair is) with the offset option.
             let dx = 0, dy = 0;
             if (typeof ml.getContainer === 'function' && typeof ml.easeTo === 'function') {
               const c = ml.getContainer().getBoundingClientRect();
@@ -320,7 +320,7 @@ const PROVIDERS = [
         } catch (e) { return false; }
       })()`,
     parseUrl: (url) => {
-      // Ex: https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16&style=h ou cp=48.8584%7E2.2945
+      // E.g. https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16&style=h or cp=48.8584%7E2.2945
       const decodedUrl = decodeURIComponent(url);
       const cpMatch = decodedUrl.match(/[?&#]cp=(-?\d+\.\d+)[~,](-?\d+\.\d+)/);
       if (!cpMatch) return null;
@@ -389,9 +389,9 @@ const PROVIDERS = [
           };
         } catch (e) { return null; }
       })()`,
-    // MapKit JS (API publique) : mapkit.maps[0].setRegionAnimated. L'emprise est calculée en
-    // Web Mercator (256 px × 2^zoom pour 360°) à partir de la taille réelle de la carte.
-    // Non vérifié sur maps.apple.com : si mapkit n'est pas exposé, repli sur l'URL.
+    // MapKit JS (public API): mapkit.maps[0].setRegionAnimated. The extent is computed in
+    // Web Mercator (256 px × 2^zoom for 360°) from the real size of the map.
+    // If mapkit is not exposed, fall back to the URL.
     applyViewScript: ({ lat, lng, zoom }) => `
       (function() {
         try {
@@ -413,9 +413,9 @@ const PROVIDERS = [
       const decodedUrl = decodeURIComponent(url);
       let lat = null, lng = null;
 
-      // Recherche de coordonnées dans ll, center, coordinate ou q. Séparateur en alternative
-      // (,|%2C|espace) et NON en classe [,\s%2C] : la classe acceptait le chiffre « 2 » comme
-      // séparateur et avalait le premier chiffre d'une longitude commençant par 2 (25.5 lu 5.5).
+      // Coordinates searched in ll, center, coordinate or q. Separator as an alternation
+      // (,|%2C|space) and NOT as a class [,\s%2C]: the class accepted the digit "2" as a
+      // separator and swallowed the first digit of a longitude starting with 2 (25.5 read as 5.5).
       const coordMatch = decodedUrl.match(/[?&](?:ll|center|coordinate|q)=(-?\d+(?:\.\d+)?)(?:,|%2C|\s)+(-?\d+(?:\.\d+)?)/i);
       if (coordMatch) {
         lat = parseFloat(coordMatch[1]);
@@ -450,17 +450,17 @@ const PROVIDERS = [
     // Map drawn on a canvas in Plan, with <img> tiles in Satellite: target their common container
     mapOnly: { map: '.ymaps3x0--map', keep: ['.app > footer', '.cookie-banner', '.gdpr-popup'] },
     consentSelectors: ['button[data-testid="gdpr-close"]', '.cookie-banner__button', '.gdpr-popup__button'],
-    // Replie le volet latéral gauche (recherche) en cliquant sa flèche « ◂ » : un simple masquage CSS
-    // laissait la place réservée (~420 px) et décalait le centre de la carte. Le bouton BASCULE le
-    // volet : on ne clique que s'il est loin du bord gauche (volet ouvert). Yandex ne mémorise pas
-    // ce choix : rejoué à chaque chargement, pendant 10 s au plus.
-    // Après le repli du volet, la carte ne bouge pas à l'écran (le centre affiche bien la position
-    // demandée), mais l'URL de Yandex indique un point situé une demi-largeur de volet plus à l'est
-    // (mesuré : 210 px, quel que soit le zoom). L'hôte corrige donc les positions RAPPORTÉES par
-    // Yandex (pas celles qu'il envoie). Valeur de départ ci-dessous, recalibrée à chaque chargement
-    // à partir de la mesure renvoyée par guestScript.
+    // Collapses the left sidebar (search) by clicking its "◂" arrow: simply hiding it with CSS
+    // left its room reserved (~420 px) and shifted the center of the map. The button TOGGLES the
+    // sidebar: it is only clicked when far from the left edge (sidebar open). Yandex does not remember
+    // this choice: done again at each load, for 10 s at most.
+    // Once the sidebar is collapsed, the map does not move on the screen (the center does show the
+    // requested position), but the URL of Yandex gives a point half a sidebar further to the east
+    // (measured: 210 px, whatever the zoom). The host therefore corrects the positions REPORTED by
+    // Yandex. Initial value below, calibrated again at each load
+    // from the measurement returned by guestScript.
     urlCenterShiftPx: 210,
-    // Le script renvoie (promesse) { clicked, before, after } : l'hôte en déduit le décalage réel.
+    // The script returns (promise) { clicked, before, after }: the host deduces the real offset.
     guestScript: `
       new Promise((resolve) => {
         let tries = 0;
@@ -485,8 +485,8 @@ const PROVIDERS = [
       const l = layer === 'satellite' ? 'sat%2Cskl' : 'map';
       return `https://yandex.com/maps/?ll=${lng.toFixed(6)}%2C${lat.toFixed(6)}&z=${z}&l=${l}`;
     },
-    // Objet carte de type API Yandex 2.1 (setCenter([lat, lng], zoom) / getZoom / getCenter).
-    // Non vérifié sur yandex.com/maps : si aucun objet n'est exposé, repli sur l'URL.
+    // Map object of the Yandex API 2.1 kind (setCenter([lat, lng], zoom) / getZoom / getCenter).
+    // Not verified on yandex.com/maps: if no object is exposed, fall back to the URL.
     applyViewScript: ({ lat, lng, zoom }) => `
       (function() {
         try {
@@ -498,9 +498,9 @@ const PROVIDERS = [
       })()`,
     parseUrl: (url) => {
       const decodedUrl = decodeURIComponent(url);
-      // Format Yandex : ll=longitude,latitude (ou ll=longitude%2Clatitude). Séparateur en alternative
-      // (,|%2C|espace) et NON en classe [,%2C\s] : la classe acceptait le chiffre « 2 » comme
-      // séparateur et avalait le premier chiffre d'une latitude commençant par 2 (29.97 lu 9.97).
+      // Yandex format: ll=longitude,latitude (or ll=longitude%2Clatitude). Separator as an alternation
+      // (,|%2C|space) and NOT as a class [,%2C\s]: the class accepted the digit "2" as a
+      // separator and swallowed the first digit of a latitude starting with 2 (29.97 read as 9.97).
       const llMatch = decodedUrl.match(/[?&]ll=(-?\d+(?:\.\d+)?)(?:,|%2C|\s)+(-?\d+(?:\.\d+)?)/i);
       if (!llMatch) return null;
       const rawLng = parseFloat(llMatch[1]);
@@ -518,10 +518,10 @@ const PROVIDERS = [
     }
   },
   {
-    // F4 : OpenStreetMap. Position dans le fragment de l'URL (#map=zoom/lat/lng) : la navigation
-    // de l'hôte ne change que le fragment, donc la carte se déplace SANS rechargement.
-    // Pas d'imagerie satellite sur openstreetmap.org : la carte reste en Plan, et la couche
-    // n'est jamais considérée comme explicite (OSM ne fait jamais basculer les autres cartes).
+    // F4: OpenStreetMap. Position in the URL fragment (#map=zoom/lat/lng): the navigation
+    // of the host only changes the fragment, so the map moves WITHOUT reload.
+    // No satellite imagery on openstreetmap.org: the map stays in Map mode, and the layer
+    // is never considered explicit (OSM never switches the other maps).
     id: 'osm',
     name: 'OpenStreetMap',
     icon: '🌍',
@@ -531,7 +531,7 @@ const PROVIDERS = [
     supportsSatellite: false,
     mapOnly: { ...LEAFLET_MAP_ONLY, collapse: ['body > header'] },
     getUrl: (lat, lng, zoom) => {
-      const z = Geo.urlZoom(zoom); // OSM n'utilise que des zooms entiers
+      const z = Geo.urlZoom(zoom); // OSM only uses integer zooms
       return `https://www.openstreetmap.org/#map=${z}/${lat.toFixed(6)}/${lng.toFixed(6)}`;
     },
     parseUrl: (url) => {
@@ -545,8 +545,8 @@ const PROVIDERS = [
     }
   },
   {
-    // IGN Géoplateforme (données ouvertes, sans clé) : Plan IGN v2 ; Satellite = orthophotographies.
-    // Le Géoportail ne met pas son URL à jour : on affiche directement les tuiles (page locale).
+    // IGN Géoplateforme (open data, no key): Plan IGN v2; Satellite = aerial photos.
+    // The Géoportail does not update its URL: the tiles are shown directly (local page).
     id: 'ign',
     name: 'IGN',
     icon: '📐',
@@ -561,7 +561,7 @@ const PROVIDERS = [
     applyViewScript: tilePageApplyView
   },
   {
-    // Esri : World Street Map ; Satellite = World Imagery (« Powered by Esri », attribution affichée).
+    // Esri: World Street Map; Satellite = World Imagery ("Powered by Esri", attribution shown).
     id: 'esri',
     name: 'Esri',
     icon: '🌐',
@@ -576,8 +576,8 @@ const PROVIDERS = [
     applyViewScript: tilePageApplyView
   },
   {
-    // Sentinel-2 cloudless (EOX, Copernicus) : mosaïque satellite annuelle sans nuages (~10 m),
-    // mondiale. Imagerie uniquement (même rendu en Plan et en Satellite).
+    // Sentinel-2 cloudless (EOX, Copernicus): yearly cloud-free satellite mosaic (~10 m),
+    // worldwide. Imagery only (same rendering in Map and Satellite).
     id: 'sentinel2',
     name: 'Sentinel-2',
     icon: '🛰️',

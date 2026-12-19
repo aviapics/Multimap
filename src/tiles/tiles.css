@@ -8,7 +8,7 @@ body,
   background: #0a0e17;
 }
 
-/* Attribution lisible sur fond satellite comme sur fond de plan */
+/* Attribution readable on satellite imagery as well as on a map */
 .leaflet-control-attribution {
   font-size: 10px;
   background: rgba(255, 255, 255, 0.85) !important;

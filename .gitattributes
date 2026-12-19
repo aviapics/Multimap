@@ -1,5 +1,5 @@
-# Fins de ligne LF dans le dépôt ET dans la copie de travail (évite les réécritures CRLF
-# par core.autocrlf=true lors de git stash / checkout, qui cassaient les remplacements de texte)
+# LF line endings in the repository AND in the working copy (avoids the CRLF rewrites
+# by core.autocrlf=true on git stash / checkout, which broke text replacements)
 * text=auto eol=lf
 *.png binary
 *.ico binary

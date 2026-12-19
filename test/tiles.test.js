@@ -1,6 +1,6 @@
 /**
- * Page de carte locale (src/tiles/tiles.js) et fournisseurs IGN / Esri.
- * La page est exécutée avec un faux Leaflet pour vérifier la synchronisation par le fragment d'URL.
+ * Local map page (src/tiles/tiles.js) and IGN / Esri providers.
+ * The page runs with a fake Leaflet to check the synchronization through the URL fragment.
  */
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,7 +12,7 @@ const { PROVIDERS } = require('../src/providers.js');
 const byId = Object.fromEntries(PROVIDERS.map((p) => [p.id, p]));
 const TILES_JS = fs.readFileSync(path.join(__dirname, '..', 'src', 'tiles', 'tiles.js'), 'utf8');
 
-// Faux Leaflet : carte qui mémorise sa vue, couches qui mémorisent leur URL
+// Fake Leaflet: a map that remembers its view, layers that remember their URL
 function runTilePage(href) {
   const listeners = {};
   const added = [];
@@ -48,18 +48,18 @@ function runTilePage(href) {
   vm.runInContext(TILES_JS, ctx);
   return {
     ctx, view, added, location,
-    // l'hôte change le fragment (comme le preload avec location.hash = …)
+    // the host changes the fragment (like the preload with location.hash = …)
     hostSetsHash: (hash) => { location.hash = hash; winListeners.hashchange(); }
   };
 }
 
-describe('Page de carte locale (tiles.js)', () => {
-  test('IGN : vue initiale lue dans le fragment, Plan IGN chargé, carte exposée', () => {
+describe('Local map page (tiles.js)', () => {
+  test('IGN: initial view read from the fragment, Plan IGN loaded, map exposed', () => {
     const page = runTilePage(byId.ign.getUrl(48.8584, 2.2945, 16, 'map'));
     assert.equal(page.view.lat, 48.8584);
     assert.equal(page.view.zoom, 16);
     assert.match(page.added[0], /data\.geopf\.fr\/wmts.*LAYER=GEOGRAPHICALGRIDSYSTEMS\.PLANIGNV2/);
-    assert.ok(page.ctx.__mmMap, 'window.__mmMap doit exposer la carte (chemin direct)');
+    assert.ok(page.ctx.__mmMap, 'window.__mmMap must expose the map (direct path)');
   });
 
   test('Esri satellite : World Imagery', () => {
@@ -74,12 +74,12 @@ describe('Page de carte locale (tiles.js)', () => {
     assert.equal(plan.added[0], sat.added[0]);
   });
 
-  test('source inconnue → IGN par défaut', () => {
+  test('unknown source → IGN by default', () => {
     const page = runTilePage('file:///x/tiles/index.html?source=pirate#map=10/1/2&layer=map');
     assert.match(page.added[0], /data\.geopf\.fr/);
   });
 
-  test("synchro entrante : l'hôte change le fragment → carte déplacée, couche changée", () => {
+  test('incoming sync: the host changes the fragment → map moved, layer changed', () => {
     const page = runTilePage(byId.ign.getUrl(48.8584, 2.2945, 16, 'map'));
     page.hostSetsHash('#map=12.5/29.9792/31.1342&layer=satellite');
     assert.equal(page.view.lat, 29.9792);
@@ -88,7 +88,7 @@ describe('Page de carte locale (tiles.js)', () => {
     assert.match(page.added[page.added.length - 1], /ORTHOIMAGERY\.ORTHOPHOTOS/);
   });
 
-  test('synchro sortante : la page réécrit le fragment, que le fournisseur relit', () => {
+  test('outgoing sync: the page rewrites the fragment, which the provider reads back', () => {
     const page = runTilePage(byId.ign.getUrl(48.8584, 2.2945, 16, 'map'));
     page.hostSetsHash('#map=14/-26.2041/28.0473&layer=satellite');
     const parsed = byId.ign.parseUrl('file:///x/tiles/index.html?source=ign' + page.location.hash);
@@ -101,18 +101,18 @@ describe('Page de carte locale (tiles.js)', () => {
 });
 
 describe('Fournisseurs IGN / Esri', () => {
-  test('URL de la page locale avec la source et la vue', () => {
+  test('URL of the local page with the source and the view', () => {
     const url = byId.esri.getUrl(48.8584, 2.2945, 16.5, 'satellite');
     assert.match(url, /tiles\/index\.html\?source=esri#map=16\.5\/48\.858400\/2\.294500&layer=satellite$/);
   });
 
-  test("d'une vue à l'autre, seul le fragment change (pas de rechargement)", () => {
+  test('from one view to another, only the fragment changes (no reload)', () => {
     const a = byId.ign.getUrl(48.8584, 2.2945, 16, 'map');
     const b = byId.ign.getUrl(40.758, -73.9855, 12, 'satellite');
     assert.equal(a.split('#')[0], b.split('#')[0]);
   });
 
-  test('chemin direct : setView sans animation sur la carte Leaflet', () => {
+  test('direct path: setView without animation on the Leaflet map', () => {
     const calls = [];
     const ctx = vm.createContext({ __mmMap: { setView: (...a) => calls.push(a) } });
     ctx.window = ctx;

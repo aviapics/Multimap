@@ -1,29 +1,29 @@
 /**
- * MultiMap Desktop — Normalisation géographique commune (Q2)
- * Utilisé par providers.js et app.js (navigateur : global MultiMapGeo ; Node : require).
+ * MultiMap Desktop — Shared geographic normalization (Q2)
+ * Used by providers.js and app.js (browser: MultiMapGeo global; Node: require).
  */
 
 const MultiMapGeo = (() => {
-  const MAX_LAT = 85.0511; // limite de la projection Web Mercator
+  const MAX_LAT = 85.0511; // limit of the Web Mercator projection
   const MIN_ZOOM = 2;
   const MAX_ZOOM = 20;
 
   const clampLat = (lat) => Math.max(-MAX_LAT, Math.min(MAX_LAT, lat));
 
-  // Ramène une longitude dans [-180, 180). Une valeur déjà dans l'intervalle est renvoyée telle
-  // quelle : la formule modulo introduit sinon des erreurs d'arrondi (2.2945 → 2.294499999999971).
+  // Brings a longitude back into [-180, 180). A value already in the range is returned
+  // as is: the modulo formula would add rounding errors (2.2945 → 2.294499999999971).
   const wrapLng = (lng) => (lng >= -180 && lng < 180 ? lng : ((lng + 180) % 360 + 360) % 360 - 180);
 
-  // Zoom borné, arrondi au dixième (précision conservée dans l'état)
+  // Bounded zoom, rounded to one decimal (precision kept in the state)
   const clampZoom = (zoom) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(zoom * 10) / 10));
 
-  // Zoom entier borné, pour les URL des fournisseurs qui n'acceptent que des entiers
+  // Bounded integer zoom, for the provider URLs that only accept integers
   const urlZoom = (zoom) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(zoom)));
 
-  // Zoom au dixième pour les fournisseurs qui acceptent un zoom décimal (F9) : 16 → 16, 16.54 → 16.5
+  // Zoom with one decimal for the providers that accept it (F9): 16 → 16, 16.54 → 16.5
   const urlZoomFine = (zoom) => Number(clampZoom(zoom).toFixed(1));
 
-  // Normalise { lat, lng, zoom } ; un zoom absent ou invalide prend la valeur par défaut
+  // Normalizes { lat, lng, zoom }; a missing or invalid zoom takes the default value
   const normalizeView = ({ lat, lng, zoom }, defaultZoom = 16) => ({
     lat: clampLat(lat),
     lng: wrapLng(lng),
@@ -39,20 +39,20 @@ const MultiMapGeo = (() => {
     zoom: Number.isFinite(view.zoom) ? Math.max(MIN_READ_ZOOM, Math.min(MAX_READ_ZOOM, view.zoom)) : 16
   });
 
-  // Écart de longitude le plus court (franchissement du méridien 180° compris)
+  // Shortest longitude difference (crossing the 180° meridian included)
   const lngDistance = (a, b) => {
     const d = Math.abs(a - b) % 360;
     return d > 180 ? 360 - d : d;
   };
 
-  /* ---------- Conversion pixels ↔ degrés de longitude (Web Mercator, tuiles de 256 px) ---------- */
+  /* ---------- Pixels ↔ degrees of longitude (Web Mercator, 256 px tiles) ---------- */
 
   const degreesPerPixel = (zoom) => 360 / (256 * Math.pow(2, zoom));
 
-  // Longitude décalée de px pixels vers l'est (px négatif : vers l'ouest)
+  // Longitude shifted px pixels to the east (negative px: to the west)
   const shiftLngByPixels = (lng, px, zoom) => wrapLng(lng + px * degreesPerPixel(zoom));
 
-  // Écart de longitude (b − a) exprimé en pixels au zoom donné
+  // Longitude difference (b − a) in pixels at the given zoom
   const lngDeltaInPixels = (a, b, zoom) => {
     let d = b - a;
     if (d > 180) d -= 360;
@@ -60,14 +60,14 @@ const MultiMapGeo = (() => {
     return d / degreesPerPixel(zoom);
   };
 
-  // Ordonnée Web Mercator normalisée (0 = nord, 1 = sud) et réciproque
+  // Normalized Web Mercator ordinate (0 = north, 1 = south) and its inverse
   const latToWorldY = (lat) => {
     const s = Math.sin(clampLat(lat) * Math.PI / 180);
     return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
   };
   const worldYToLat = (y) => 180 / Math.PI * Math.atan(Math.sinh(Math.PI - 2 * Math.PI * y));
 
-  // Point situé (dx, dy) pixels plus loin à l'écran (dx > 0 : est, dy > 0 : sud), au zoom donné
+  // Point (dx, dy) pixels further on the screen (dx > 0: east, dy > 0: south), at the given zoom
   const shiftByPixels = ({ lat, lng }, dx, dy, zoom) => {
     const world = 256 * Math.pow(2, zoom);
     return {
@@ -76,9 +76,9 @@ const MultiMapGeo = (() => {
     };
   };
 
-  /* ---------- Formats de copie des coordonnées (F7) ---------- */
+  /* ---------- Copy formats of the coordinates (F7) ---------- */
 
-  // Une coordonnée en degrés/minutes/secondes : 48°51'30.2"N
+  // A coordinate in degrees/minutes/seconds: 48°51'30.2"N
   const toDMS = (value, positive, negative) => {
     const abs = Math.abs(value);
     let deg = Math.floor(abs);
@@ -197,7 +197,7 @@ const MultiMapGeo = (() => {
 
   /* ---------- Favoris ↔ GeoJSON (F5) ---------- */
 
-  // Repères → FeatureCollection de points (GeoJSON : coordonnées [lng, lat])
+  // Bookmarks → FeatureCollection of points (GeoJSON: [lng, lat] coordinates)
   const bookmarksToGeoJSON = (bookmarks) => ({
     type: 'FeatureCollection',
     features: bookmarks.map((b) => ({
@@ -207,8 +207,8 @@ const MultiMapGeo = (() => {
     }))
   });
 
-  // GeoJSON (FeatureCollection, Feature isolée ou tableau de Features) → repères valides.
-  // Seuls les points sont retenus ; nom via properties.name / title, zoom via properties.zoom.
+  // GeoJSON (FeatureCollection, single Feature or array of Features) → valid bookmarks.
+  // Only points are kept; name from properties.name / title, zoom from properties.zoom.
   const geoJSONToBookmarks = (data) => {
     const features = Array.isArray(data) ? data
       : data && data.type === 'FeatureCollection' && Array.isArray(data.features) ? data.features

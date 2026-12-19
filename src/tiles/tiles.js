@@ -1,14 +1,14 @@
 /**
- * MultiMap Desktop — page de carte locale pour les fonds IGN Géoplateforme et Esri.
+ * MultiMap Desktop — local map page for the IGN Géoplateforme and Esri base maps.
  *
- * Synchronisation avec l'application, sans rechargement :
- *  - position et couche dans le fragment de l'URL : #map=zoom/lat/lng&layer=map|satellite
- *    (l'hôte change le fragment → hashchange → setView ; la page réécrit le fragment quand on
- *    la déplace, via replaceState, ce que l'hôte détecte comme pour OpenStreetMap) ;
- *  - window.__mmMap expose la carte Leaflet pour le déplacement direct (applyViewScript).
+ * Synchronization with the app, without reload:
+ *  - position and layer in the URL fragment: #map=zoom/lat/lng&layer=map|satellite
+ *    (the host changes the fragment → hashchange → setView; the page rewrites the fragment when
+ *    it is moved, through replaceState, which the host detects as for OpenStreetMap);
+ *  - window.__mmMap exposes the Leaflet map for direct moves (applyViewScript).
  *
- * Services vérifiés le 15/11/2026 : IGN Plan IGN v2 et orthophotos sans clé jusqu'au zoom 19 ;
- * Esri World Imagery / World Street Map ; Sentinel-2 cloudless (EOX) 2018 à 2025.
+ * Services checked on 2026-11-15: IGN Plan IGN v2 and aerial photos without a key up to zoom 19;
+ * Esri World Imagery / World Street Map; Sentinel-2 cloudless (EOX) 2018 to 2025.
  */
 (function () {
   'use strict';
@@ -21,7 +21,7 @@
     url: `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${SENTINEL2_YEAR}_3857/default/g/{z}/{y}/{x}.jpg`,
     attribution: `<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH`
       + ` (contains modified Copernicus Sentinel data ${SENTINEL2_YEAR})`,
-    maxNativeZoom: 16 // résolution native ~10 m : au-delà, simple agrandissement
+    maxNativeZoom: 16 // native resolution ~10 m: beyond it, plain enlargement
   };
 
   const SOURCES = {
@@ -49,9 +49,9 @@
         maxNativeZoom: 19
       }
     },
-    // Sentinel-2 cloudless (EOX, données Copernicus) : mosaïque annuelle sans nuages, ~10 m/pixel.
-    // Imagerie uniquement : la même couche sert en Plan et en Satellite. Millésime 2025 (le plus
-    // récent publié, vérifié le 15/11/2026) ; licence CC BY-NC-SA 4.0, usage non commercial.
+    // Sentinel-2 cloudless (EOX, Copernicus data): yearly cloud-free mosaic, ~10 m/pixel.
+    // Imagery only: the same layer is used for Map and Satellite. 2025 edition (the latest
+    // published, checked on 2026-11-15); CC BY-NC-SA 4.0 license, non-commercial use.
     s2: {
       map: SENTINEL2,
       satellite: SENTINEL2
@@ -72,14 +72,14 @@
   const map = L.map('map', {
     center: [initial.lat, initial.lng],
     zoom: initial.zoom,
-    zoomSnap: 0,            // zoom décimal, comme les autres cartes (F9)
+    zoomSnap: 0,            // decimal zoom, like the other maps (F9)
     zoomDelta: 0.5,
     wheelPxPerZoomLevel: 120,
     minZoom: 2,
     maxZoom: 20,
     worldCopyJump: true
   });
-  // Liens d'attribution ouverts dans le navigateur externe (jamais dans le panneau)
+  // Attribution links opened in the external browser (never in the pane)
   map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
   window.__mmMap = map;
 
@@ -103,7 +103,7 @@
   }
   setLayer(initial.layer);
 
-  // --- Écriture du fragment quand la carte bouge (au plus toutes les 150 ms, et en fin de mouvement)
+  // --- Fragment written when the map moves (at most every 150 ms, and at the end of the move)
   let applyingHash = false;
   function writeHash() {
     if (applyingHash) return;
@@ -122,7 +122,7 @@
   });
   map.on('moveend', writeHash);
 
-  // --- Lecture du fragment écrit par l'hôte (synchronisation entrante)
+  // --- Fragment written by the host read here (incoming synchronization)
   window.addEventListener('hashchange', () => {
     const v = parseHash();
     if (!v) return;

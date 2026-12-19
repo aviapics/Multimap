@@ -1,7 +1,7 @@
 /**
- * Test de fumée : app.js doit se charger sans erreur (ordre des déclarations, références
- * manquantes au niveau global). Une erreur à ce stade laisse l'interface vide.
- * Le DOM est simulé par des objets qui acceptent n'importe quelle propriété ou méthode.
+ * Smoke test: app.js must load without error (order of the declarations, missing
+ * references at global level). An error at this stage leaves the interface empty.
+ * The DOM is simulated by objects that accept any property or method.
  */
 
 const { test } = require('node:test');
@@ -10,13 +10,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-// Élément factice : toute propriété lue renvoie un autre élément factice appelable
+// Dummy element: any property read returns another callable dummy element
 function fakeElement() {
   const target = function () { return fakeElement(); };
   return new Proxy(target, {
     get(t, prop) {
       if (prop === Symbol.toPrimitive) return () => '';
-      if (prop === 'then') return undefined; // ne pas passer pour une promesse
+      if (prop === 'then') return undefined; // must not look like a promise
       if (prop === 'children' || prop === 'classList') return prop === 'children' ? [] : { add() {}, remove() {}, toggle() {}, contains: () => false };
       return fakeElement();
     },
@@ -52,24 +52,24 @@ function loadScripts(files) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  // Les scripts classiques partagent la même portée globale, comme dans index.html
+  // Classic scripts share the same global scope, as in index.html
   const code = files.map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n;\n');
   vm.runInContext(code, ctx, { filename: 'renderer-bundle.js' });
   return { ctx, listeners };
 }
 
-test('geo.js + providers.js + app.js se chargent sans erreur (ordre de index.html)', () => {
+test('geo.js + providers.js + app.js load without error (order of index.html)', () => {
   const { listeners } = loadScripts(['src/geo.js', 'src/fires.js', 'src/providers.js', 'src/renderer/app.js']);
-  assert.equal(typeof listeners.DOMContentLoaded, 'function', 'init doit être branché sur DOMContentLoaded');
+  assert.equal(typeof listeners.DOMContentLoaded, 'function', 'init must be attached to DOMContentLoaded');
 });
 
-test('index.html charge bien les scripts dans cet ordre', () => {
+test('index.html loads the scripts in this order', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'src/renderer/index.html'), 'utf8');
   const order = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(order, ['../geo.js', '../fires.js', '../providers.js', 'app.js']);
 });
 
-test('init() s\'exécute sans erreur sur un DOM simulé', () => {
+test('init() runs without error on a simulated DOM', () => {
   const { listeners } = loadScripts(['src/geo.js', 'src/fires.js', 'src/providers.js', 'src/renderer/app.js']);
   assert.doesNotThrow(() => listeners.DOMContentLoaded());
 });

@@ -69,7 +69,7 @@ body, html {
 }
 
 /* ==========================================================================
-   Header Supérieur
+   Top header
    ========================================================================== */
 .app-header {
   height: 60px;
@@ -277,7 +277,7 @@ body, html {
   text-overflow: ellipsis;
 }
 
-/* Coordonnées en direct */
+/* Live coordinates */
 .coords-pill {
   display: flex;
   align-items: center;
@@ -561,7 +561,7 @@ body, html {
 }
 
 /* ==========================================================================
-   Sous-Barre : Onglets & Sélecteur de Layout
+   Sub-bar: tabs and layout selector
    ========================================================================== */
 .sub-bar {
   height: 44px;
@@ -671,7 +671,7 @@ body, html {
 }
 
 /* ==========================================================================
-   Conteneur des Cartes (Grille Multi-Vues)
+   Maps container (multi-view grid)
    ========================================================================== */
 .views-container {
   flex: 1;
@@ -751,7 +751,7 @@ body, html {
   cursor: pointer;
 }
 
-/* Sélecteur de carte : visible en Duo et en grille (F2, F4), à la place du nom */
+/* Map selector: visible in Duo and in the grid (F2, F4), in place of the name */
 .pane-provider-select {
   display: none;
 }
@@ -802,7 +802,7 @@ body, html {
   position: relative;
 }
 
-/* En mode single tab, on masque la toolbar du pane pour laisser 100% de la place à la carte */
+/* In single tab mode, the pane toolbar is hidden to leave 100% of the room to the map */
 .views-container.layout-single .pane-toolbar {
   display: none;
 }
@@ -820,9 +820,9 @@ webview {
 }
 
 /* ==========================================================================
-   Réticule Central (Crosshair)
+   Central crosshair
    ========================================================================== */
-/* Un réticule par panneau, centré sur la zone de la webview (B1) */
+/* One crosshair per pane, centered on the webview area (B1) */
 .crosshair-overlay {
   display: none;
   position: absolute;
@@ -912,7 +912,7 @@ webview {
 }
 
 /* ==========================================================================
-   Console / Volet des Événements (Logs Drawer)
+   Event console / drawer (Logs Drawer)
    ========================================================================== */
 .badge-counter {
   font-size: 10px;
@@ -1039,7 +1039,7 @@ webview {
   color: var(--rose-danger);
 }
 
-/* Texte des logs sélectionnable (le reste de l'interface est en user-select: none) */
+/* Selectable log text (the rest of the interface is user-select: none) */
 .logs-body,
 .logs-body * {
   user-select: text;
@@ -1134,7 +1134,7 @@ webview {
 
 
 /* ==========================================================================
-   Plein écran (F11) : barres masquées, cartes sur toute la surface
+   Full screen (F11): bars hidden, maps on the whole surface
    ========================================================================== */
 .app-container.is-fullscreen .app-header,
 .app-container.is-fullscreen .sub-bar {
@@ -1142,7 +1142,7 @@ webview {
 }
 
 /* ==========================================================================
-   Menu des formats de copie des coordonnées (F7)
+   Menu of the coordinate copy formats (F7)
    ========================================================================== */
 .coords-menu {
   left: 50%;
@@ -1223,7 +1223,7 @@ webview {
 }
 
 /* ==========================================================================
-   Panneau désynchronisé (F3)
+   Unsynced pane (F3)
    ========================================================================== */
 .map-pane.pane-locked .pane-toolbar {
   background: rgba(245, 158, 11, 0.12);

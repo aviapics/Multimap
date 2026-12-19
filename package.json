@@ -2,7 +2,7 @@
   "name": "multimap",
   "version": "1.0.0",
   "private": true,
-  "description": "Visualiseur multi-cartes synchronisé (Google, Bing, Apple, Yandex) sous Electron",
+  "description": "Synchronized multi-map viewer (Google, Bing, Apple, Yandex, OpenStreetMap, IGN, Esri, Sentinel-2) built with Electron",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",

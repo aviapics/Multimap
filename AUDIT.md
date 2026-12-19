@@ -1,332 +1,334 @@
-# Audit MultiMap Desktop — 15/11/2026
+# MultiMap Desktop audit (2026-11-15)
 
-> Contexte : projet perso, sans distribution, dépôt privé. Les points de sécurité sont donc pondérés en conséquence : seuls ceux qui exposent réellement *ta* machine ou *tes* comptes sont classés haut.
+> Context: personal project, not distributed, private repository at the time. Security findings are weighted accordingly: only those that really expose *your* machine or *your* accounts rank high.
 >
-> Périmètre : `src/` (≈ 2 960 lignes : main, preloads, providers, renderer), `package.json`, `README.md`, `SPECIFICATIONS.md`.
-> Méthode : lecture complète du code, sans exécution de l'app. Les points marqués **(à vérifier)** sont des hypothèses fortes qu'il faut confirmer en lançant l'app.
+> Scope: `src/` (about 2,960 lines: main, preloads, providers, renderer), `package.json`, `README.md`, `SPECIFICATIONS.md`.
+> Method: full reading of the code, without running the app. Points marked **(to verify)** are strong assumptions that need to be confirmed by running it.
+>
+> Line numbers refer to the code as it was on the day of the audit.
 
 ---
 
-## Suivi des corrections
+## Progress
 
-| Date | Points traités | Commit |
+| Date | Items | Commit |
 |---|---|---|
-| 15/11/2026 | Q1 (git), S1, B1, B2 (+ suppression de favori), B3, B5 partiel (timer unique) | `4a32a02` |
-| 15/11/2026 | B4, Q4 (36 tests `node:test`), Q7 | `6832f4c` |
-| 15/11/2026 | Electron 44.11.3 (GHSA-jr5w-w6x2-84p9) | `9406a11` |
-| 15/11/2026 | P2 (détection côté hôte uniquement), B5 (verrou par carte sur valeur attendue), B6 (maître = interaction réelle), Q5 partiel (géoloc preload, clic minimap), couche native Bing/Apple/Yandex | `eb9aaf3` |
-| 15/11/2026 | S2, S3, S4, S5, S6, B7, B8, B9 (coordonnées FR, sélecteurs Yandex), Q5 (IPC fenêtre, F12), Q8 (CSS), P4 (filtre webRequest) | `c7c002c` |
-| 15/11/2026 | F2 (choix des cartes en Duo), P1 étapes 1-2 (sync en fin de geste, applyViewScript par fournisseur, Bing via MapLibre, Apple via MapKit sans rechargement) | `3d30ba4` |
-| 15/11/2026 | Q2 (geo.js), Q3 (logique fournisseur dans providers.js : consentement, CSS, purge stockage ; couche globale via synchronizeViews), P3 (option start:gpu), D1 (README, statut de la spec), volet Yandex replié automatiquement | `59216a2` |
-| 15/11/2026 | F1 (session restaurée), F5 (renommage, export/import GeoJSON), F6 (clavier dans les suggestions, Nominatim via le processus principal à 1 req/s), F7 (formats de copie), F10 (raccourci Bureau), F3 (verrou par panneau), F4 (OpenStreetMap, grille au choix), F8 (curseur miroir), F9 (zoom décimal) ; correctifs : plus de carte maître implicite (dérive), lecture des coordonnées Yandex/Apple commençant par 2, position rapportée par Yandex corrigée du volet, Bing (plus grande instance MapLibre), journal Chromium réduit, test de chargement de l'interface | `3b3d5a2` |
-| 15/11/2026 | P3 : accélération matérielle active par défaut (validée), npm run start:cpu en secours ; Bing aligné sur le centre du panneau (barre de recherche) ; .gitattributes (LF) | `4d41d29` |
-| 15/11/2026 | F4 (suite) : fonds IGN Géoplateforme (Plan IGN v2, orthophotos) et Esri (Street Map, World Imagery) via une page de carte locale Leaflet | `c8fa249` |
-| 15/11/2026 | Sentinel-2 cloudless (EOX, millésime 2025) en fond satellite mondial ; Google Satellite : calibrage distance → zoom et alignement de toutes les cartes sur un zoom entier quand une carte visible ne gère pas le décimal | `3414783` |
-| 19/12/2026 | Coordinate search: DMS, decimal minutes, hemisphere letters, `geo:` URIs, Google Maps / OpenStreetMap links; recognized position shown as a suggestion | `7ae8fb9` |
-| 19/12/2026 | "Map only" mode, on by default: hides each site's own interface, keeps the map and its copyright notices | `ea4d4a6` |
+| 2026-11-15 | Q1 (git), S1, B1, B2 (+ bookmark deletion), B3, B5 partly (single timer) | `4a32a02` |
+| 2026-11-15 | B4, Q4 (36 `node:test` tests), Q7 | `6832f4c` |
+| 2026-11-15 | Electron 44.11.3 (GHSA-jr5w-w6x2-84p9) | `9406a11` |
+| 2026-11-15 | P2 (host-side detection only), B5 (per-map lock on the expected value), B6 (leader = real interaction), Q5 partly (geolocation preload, minimap click), native layer switch in Bing/Apple/Yandex | `eb9aaf3` |
+| 2026-11-15 | S2, S3, S4, S5, S6, B7, B8, B9 (French coordinates, Yandex selectors), Q5 (window IPC, F12), Q8 (CSS), P4 (webRequest filter) | `c7c002c` |
+| 2026-11-15 | F2 (choice of maps in Duo), P1 steps 1-2 (sync at the end of the gesture, applyViewScript per provider, Bing through MapLibre and Apple through MapKit without reload) | `3d30ba4` |
+| 2026-11-15 | Q2 (geo.js), Q3 (provider logic in providers.js: consent, CSS, storage cleanup; global layer through synchronizeViews), P3 (start:gpu option), D1 (README, status of the spec), Yandex sidebar collapsed automatically | `59216a2` |
+| 2026-11-15 | F1 (session restored), F5 (rename, GeoJSON export/import), F6 (keyboard in suggestions, Nominatim through the main process at 1 req/s), F7 (copy formats), F10 (desktop shortcut), F3 (per-pane lock), F4 (OpenStreetMap, configurable grid), F8 (mirror cursor), F9 (decimal zoom); fixes: no implicit leading map any more (drift), Yandex/Apple coordinates starting with 2, position reported by Yandex corrected for the sidebar, Bing (largest MapLibre instance), quieter Chromium log, interface loading test | `3b3d5a2` |
+| 2026-11-15 | P3: hardware acceleration on by default (validated), npm run start:cpu as a fallback; Bing aligned on the center of the pane (search bar); .gitattributes (LF) | `4d41d29` |
+| 2026-11-15 | F4 (continued): IGN Géoplateforme (Plan IGN v2, aerial photos) and Esri (Street Map, World Imagery) through a local Leaflet page | `c8fa249` |
+| 2026-11-15 | Sentinel-2 cloudless (EOX, 2025 edition) as worldwide satellite imagery; Google Satellite: distance to zoom calibration, and all maps aligned on an integer zoom when a visible map does not support decimals | `3414783` |
+| 2026-12-19 | Coordinate search: DMS, decimal minutes, hemisphere letters, `geo:` URIs, Google Maps / OpenStreetMap links; recognized position shown as a suggestion | `7ae8fb9` |
+| 2026-12-19 | "Map only" mode, on by default: hides each site's own interface, keeps the map and its copyright notices | `ea4d4a6` |
 
-Reste en suspens : Yandex sans rechargement (besoin d'inspecter la page).
-
----
-
-## Synthèse
-
-L'application est fonctionnelle dans son principe et le code est lisible, bien commenté et cohérent (un seul état central, des providers isolés dans `providers.js`). Les faiblesses principales :
-
-1. **Synchronisation = rechargement complet des pages.** Chaque déplacement recharge les 3 autres cartes via `location.replace()`. C'est la cause probable de la lenteur et des « rebonds ». Le README annonce « 60 FPS », ce qui n'est pas le cas.
-2. **Plusieurs fonctionnalités visibles sont cassées ou faussées** : le réticule n'est pas centré sur les cartes, l'ajout de favori utilise `prompt()` (non supporté par Electron), et les panneaux qui deviennent visibles après un changement de disposition affichent une position périmée.
-3. **Un réglage de sécurité vraiment dangereux** : `ignore-certificate-errors` est activé pour toute l'application, alors qu'on peut s'y connecter à son compte Google.
-4. **Pas de gestion de version** : le dossier n'est pas un dépôt git (pas de `.git`, pas de `.gitignore`).
-5. **Détection des mouvements redondante** : 4 mécanismes en parallèle (polling invité à 200 ms, polling hôte à 250 ms, IPC, événements `did-navigate*`), plus de nombreux timers de 400 ms qui se chevauchent.
+Still open: Yandex without reload (its page has to be inspected).
 
 ---
 
-## Priorités (proposition d'ordre de traitement)
+## Summary
 
-| # | Action | Effort | Gain |
+The app basically works, and the code is readable, well commented and consistent (one central state, providers isolated in `providers.js`). Main weaknesses:
+
+1. **Synchronization = full page reload.** Each move reloads the 3 other maps through `location.replace()`. This is the likely cause of the slowness and of the "bounces". The README announces "60 FPS", which is not the case.
+2. **Several visible features are broken or wrong**: the crosshair is not centered on the maps, adding a bookmark uses `prompt()` (not supported by Electron), and panes that become visible after a layout change show an outdated position.
+3. **One really dangerous security setting**: `ignore-certificate-errors` is enabled for the whole app, in which you can sign in to your Google account.
+4. **No version control**: the folder is not a git repository (no `.git`, no `.gitignore`).
+5. **Redundant movement detection**: 4 mechanisms in parallel (guest polling every 200 ms, host polling every 250 ms, IPC, `did-navigate*` events), plus many overlapping 400 ms timers.
+
+---
+
+## Priorities (suggested order)
+
+| # | Action | Effort | Benefit |
 |---|---|---|---|
-| 1 | `git init` + `.gitignore` + premier commit | 5 min | Filet de sécurité avant toute modif |
-| 2 | Supprimer `ignore-certificate-errors` (S1) | 2 min | Sécurité réelle |
-| 3 | Corriger réticule (B1), favoris (B2), resync au changement de layout (B3) | 1–2 h | Fonctionnalités visibles |
-| 4 | Tests unitaires `parseUrl`/`getUrl` (Q4) | 1–2 h | Détecter les changements d'URL des fournisseurs |
-| 5 | Simplifier la détection des mouvements (P2) et le mutex (B5) | ½ j | Stabilité de la sync |
-| 6 | Sync sans rechargement, fournisseur par fournisseur (P1) | 1–3 j | Fluidité (le gros chantier) |
-| 7 | Nettoyage XSS/innerHTML (S3), code mort, docs | ½ j | Hygiène |
-| 8 | Fonctionnalités (F*) | au choix | Confort |
+| 1 | `git init` + `.gitignore` + first commit | 5 min | Safety net before any change |
+| 2 | Remove `ignore-certificate-errors` (S1) | 2 min | Real security |
+| 3 | Fix the crosshair (B1), bookmarks (B2), resync on layout change (B3) | 1–2 h | Visible features |
+| 4 | Unit tests for `parseUrl`/`getUrl` (Q4) | 1–2 h | Detect URL changes made by the providers |
+| 5 | Simplify movement detection (P2) and the mutex (B5) | ½ day | Stable sync |
+| 6 | Sync without reload, provider by provider (P1) | 1–3 days | Smoothness (the big one) |
+| 7 | XSS/innerHTML cleanup (S3), dead code, docs | ½ day | Hygiene |
+| 8 | Features (F*) | as you like | Comfort |
 
 ---
 
-## 1. Bugs fonctionnels
+## 1. Functional bugs
 
-### B1 — Le réticule n'est pas au centre des cartes · **Haute**
+### B1. The crosshair is not at the center of the maps · **High**
 [styles.css:740](src/renderer/styles.css#L740), [index.html:158](src/renderer/index.html#L158)
 
-Un seul overlay `.crosshair-overlay` est positionné à `top:50%; left:50%` de **toute la fenêtre**, en-tête compris.
-- En grille 2×2 : il tombe à l'intersection des 4 cartes, c'est-à-dire sur aucune d'elles.
-- En vue unique : il est décalé vers le haut d'environ 52 px (la moitié des 104 px d'en-tête), alors que les fournisseurs centrent la carte sur la zone de la webview.
+A single `.crosshair-overlay` is placed at `top:50%; left:50%` of **the whole window**, header included.
+- In a 2×2 grid, it falls on the intersection of the 4 maps, so on none of them.
+- In single view, it is shifted up by about 52 px (half of the 104 px header), while the providers center the map on the webview area.
 
-Comme le réticule sert justement à comparer l'alignement au pixel, il est inutilisable en l'état.
+Since the crosshair is meant to compare alignment to the pixel, it is unusable as it is.
 
-**Proposition** : ajouter un réticule par `.pane-webview-wrapper` (déjà en `position: relative`), et basculer une classe sur `#viewsContainer` pour les afficher ou les masquer. Attention : Google et Yandex ont des panneaux latéraux qui décalent le centre visuel. Il faudra vérifier que le point `@lat,lng` de Google correspond bien au centre de la webview.
+**Suggestion**: add one crosshair per `.pane-webview-wrapper` (already `position: relative`), and toggle a class on `#viewsContainer` to show or hide them. Note that Google and Yandex have side panels that shift the visual center. Check that Google's `@lat,lng` point is really the center of the webview.
 
-### B2 — « + Ajouter » un favori ne fonctionne pas · **Haute** (à vérifier)
+### B2. "+ Add" a bookmark does not work · **High** (to verify)
 [app.js:810](src/renderer/app.js#L810)
 
-`window.prompt()` n'est pas implémenté dans Electron : il renvoie `null`/`undefined` ou lève une erreur, donc la fonction sort immédiatement.
+`window.prompt()` is not implemented in Electron: it returns `null`/`undefined` or throws, so the function exits immediately.
 
-**Proposition** : un petit champ inline dans le dropdown des favoris (input + bouton OK). Ajouter au passage la suppression et le renommage d'un favori, qui n'existent pas aujourd'hui.
+**Suggestion**: a small inline field in the bookmarks dropdown (input + OK button). Also add deleting and renaming a bookmark, which do not exist today.
 
-### B3 — Les panneaux redevenus visibles affichent une ancienne position · **Haute**
+### B3. Panes shown again display an old position · **High**
 [app.js:637](src/renderer/app.js#L637), [app.js:471](src/renderer/app.js#L471)
 
-`synchronizeViews` ne met à jour que les panneaux **visibles**. Exemple : je navigue en vue unique Google, puis je passe en grille. Bing, Apple et Yandex restent là où ils étaient, et rien ne les resynchronise au changement de disposition ou d'onglet.
+`synchronizeViews` only updates the **visible** panes. Example: browse in single Google view, then switch to the grid. Bing, Apple and Yandex stay where they were, and nothing resynchronizes them when the layout or the tab changes.
 
-Effet secondaire : `setGlobalLayer` agit lui sur **tous** les panneaux, y compris cachés. Le comportement est donc incohérent entre les deux.
+Side effect: `setGlobalLayer` acts on **all** panes, hidden ones included, so the two behave inconsistently.
 
-**Proposition** : dans `updatePanesVisibility()`, pour chaque panneau qui passe de caché à visible, envoyer `getUrl(state…)` si sa position diffère de l'état courant (garder la dernière position appliquée par panneau).
+**Suggestion**: in `updatePanesVisibility()`, for each pane that goes from hidden to visible, send `getUrl(state…)` if its position differs from the current state (keep the last position applied per pane).
 
-### B4 — La couche n'est pas appliquée à Bing quand la sync passe par `setView` · **Moyenne**
+### B4. The layer is not applied to Bing when the sync goes through `setView` · **Medium**
 [app.js:480](src/renderer/app.js#L480)
 
-Si la couche change depuis l'interface native d'une carte (détection `LAYER_DETECT`, puis `setGlobalLayer(…, false)`, puis `synchronizeViews`), Bing reçoit seulement `setView({center, zoom})`. Son style (route ou aérien) ne change pas.
+If the layer is changed from a map's own interface (`LAYER_DETECT`, then `setGlobalLayer(…, false)`, then `synchronizeViews`), Bing only receives `setView({center, zoom})`. Its style (road or aerial) does not change.
 
-**Proposition** : passer aussi `mapTypeId` dans `setView`, ou forcer le chemin URL quand la couche a changé.
+**Suggestion**: also pass `mapTypeId` to `setView`, or force the URL path when the layer has changed.
 
-### B5 — Le mutex global est une course de timers · **Moyenne**
+### B5. The global mutex is a race between timers · **Medium**
 [app.js:531-534](src/renderer/app.js#L531-L534), [app.js:595-598](src/renderer/app.js#L595-L598), [webview-preload.js:353](src/webview-preload.js#L353)
 
-Chaque appel à `synchronizeViews` / `setGlobalLayer` programme son propre `setTimeout(() => isApplyingSync = false, 400|600)`. Si deux syncs se suivent à moins de 400 ms, le timer du premier libère le verrou pendant le second. Par ailleurs, la durée fixe de 400 ms ne correspond à rien de réel, car les pages mettent souvent plus de temps à recharger.
+Each call to `synchronizeViews` / `setGlobalLayer` schedules its own `setTimeout(() => isApplyingSync = false, 400|600)`. If two syncs follow each other within 400 ms, the timer of the first releases the lock during the second. The fixed 400 ms do not match anything real either, since pages often take longer to reload.
 
-Côté invité, le `isApplyingSync` du preload est remis à zéro par le rechargement de page provoqué par `location.replace()` : il ne protège donc rien.
+On the guest side, the preload's `isApplyingSync` is reset by the page reload that `location.replace()` causes, so it protects nothing.
 
-**Proposition** : abandonner le verrou temporel au profit d'un **verrou par cible basé sur la valeur attendue**. On mémorise pour chaque webview la vue envoyée `{lat,lng,zoom,layer}`. Toute URL remontée par cette webview qui correspond à cette vue (à la tolérance près) est un écho et on l'ignore. Une seule `clearTimeout` par timer si on garde le temporel.
+**Suggestion**: drop the time-based lock for a **per-target lock based on the expected value**. Store the view `{lat,lng,zoom,layer}` sent to each webview. Any URL reported by that webview that matches this view (within the tolerance) is an echo and is ignored. If the time-based lock is kept, use a single `clearTimeout` per timer.
 
-### B6 — Un simple survol suffit à désigner une carte comme maître · **Moyenne** (à vérifier)
+### B6. Hovering a map is enough to make it the leader · **Medium** (to verify)
 [app.js:346](src/renderer/app.js#L346)
 
-`mouseenter` sur un panneau fixe `lastInteractedProvider`. Si la souris traverse une carte qui finit de recharger après une sync, ses corrections d'URL (zoom arrondi, URL réécrite par le site) deviennent la nouvelle position maîtresse, ce qui crée de la dérive et des allers-retours.
+`mouseenter` on a pane sets `lastInteractedProvider`. If the mouse crosses a map that is finishing its reload after a sync, its URL corrections (rounded zoom, URL rewritten by the site) become the new leading position, which causes drift and back-and-forth moves.
 
-À noter aussi : les événements souris au-dessus d'une `<webview>` ne remontent normalement pas au DOM hôte. Ces écouteurs hôte sont donc en grande partie inutiles, et le signal fiable est l'IPC `user-interaction` envoyé par le preload invité.
+Also, mouse events over a `<webview>` normally do not reach the host DOM. These host listeners are therefore mostly useless, and the reliable signal is the `user-interaction` IPC sent by the guest preload.
 
-**Proposition** : désigner le maître seulement sur `pointerdown` / `wheel` / `keydown` venant de l'invité, jamais sur un survol.
+**Suggestion**: choose the leader only on `pointerdown` / `wheel` / `keydown` coming from the guest, never on hover.
 
-### B7 — Les entrées de log s'accumulent sans limite dans le DOM · **Moyenne**
+### B7. Log entries pile up in the DOM without limit · **Medium**
 [app.js:144](src/renderer/app.js#L144), [app.js:158](src/renderer/app.js#L158)
 
-`state.logs` est limité à 500 entrées, mais `appendLogToDom` ajoute des lignes au DOM sans jamais en retirer, même quand la console est fermée. Chaque sync produit 3 à 5 logs, donc la mémoire grossit sur une longue session.
+`state.logs` is limited to 500 entries, but `appendLogToDom` adds lines to the DOM and never removes any, even when the console is closed. Each sync produces 3 to 5 logs, so memory grows over a long session.
 
-**Proposition** : retirer `logsBody.firstChild` au-delà de 500 lignes, et ne rien écrire dans le DOM tant que le tiroir est fermé (on reconstruit à l'ouverture avec `refreshLogsView`).
+**Suggestion**: remove `logsBody.firstChild` beyond 500 lines, and write nothing to the DOM while the drawer is closed (rebuild on opening with `refreshLogsView`).
 
-### B8 — Raccourcis clavier · **Basse**
+### B8. Keyboard shortcuts · **Low**
 [app.js:935-951](src/renderer/app.js#L935-L951)
 
-- `F11` maximise la fenêtre au lieu de passer en plein écran (la spec prévoit le plein écran avec les barres masquées).
-- `Ctrl+1..4` (prévus dans la spec) ne sont pas implémentés.
-- Les raccourcis ne marchent plus dès que le focus est dans une carte, car le `keydown` part dans la webview invitée.
+- `F11` maximizes the window instead of going full screen (the spec plans full screen with the bars hidden).
+- `Ctrl+1..4` (planned in the spec) are not implemented.
+- Shortcuts stop working as soon as a map has the focus, because `keydown` goes to the guest webview.
 
-**Proposition** : déclarer les raccourcis dans le processus principal via `before-input-event` sur chaque `webContents` (hôte et invités), ou via un menu caché avec accélérateurs.
+**Suggestion**: declare the shortcuts in the main process through `before-input-event` on each `webContents` (host and guests), or through a hidden menu with accelerators.
 
-### B9 — Petits défauts divers · **Basse**
-- Le message d'init dit « Tandem par défaut Google & Bing », alors que la grille 4 est le défaut ([app.js:124](src/renderer/app.js#L124)).
-- Cliquer un onglet en mode grille force le mode « Onglets ». C'est discutable : on pourrait plutôt mettre ce panneau en avant.
-- Les modes Duo affichent toujours Google + Bing (`idx < 2`), sans possibilité de choisir ([app.js:646](src/renderer/app.js#L646)).
-- La saisie de coordonnées n'accepte pas la virgule décimale française (`48,8584 2,2945`), et une latitude hors plage est corrigée en silence au lieu d'être signalée.
-- Le gestionnaire `load` de Google ([webview-preload.js:303](src/webview-preload.js#L303)) compare l'URL à `lastUrl`, qui vaut déjà l'URL initiale : sa condition est presque toujours fausse (code mort de fait).
-- Le sélecteur de consentement Yandex `button[class*="cookie"]` peut cliquer n'importe quel bouton qui contient « cookie » dans sa classe.
+### B9. Various small defects · **Low**
+- The startup message says "Google & Bing tandem by default", while the 4-map grid is the default ([app.js:124](src/renderer/app.js#L124)).
+- Clicking a tab in grid mode forces the "Tabs" mode. This is debatable: the pane could be highlighted instead.
+- The Duo modes always show Google + Bing (`idx < 2`), without any choice ([app.js:646](src/renderer/app.js#L646)).
+- Coordinate input does not accept the French decimal comma (`48,8584 2,2945`), and an out-of-range latitude is silently corrected instead of being reported.
+- Google's `load` handler ([webview-preload.js:303](src/webview-preload.js#L303)) compares the URL with `lastUrl`, which already holds the initial URL: its condition is almost always false (dead code in practice).
+- The Yandex consent selector `button[class*="cookie"]` can click any button whose class contains "cookie".
 
 ---
 
 ## 2. Performance
 
-### P1 — Chaque sync recharge entièrement les autres cartes · **Haute** (le gros chantier)
+### P1. Each sync fully reloads the other maps · **High** (the big one)
 [webview-preload.js:347](src/webview-preload.js#L347)
 
-Pour Google, Apple et Yandex, `update-url` fait `window.location.replace(newUrl)`, c'est-à-dire une navigation complète : HTML, JS, tuiles, WebGL. Avec 4 cartes et `disableHardwareAcceleration()`, c'est lourd. C'est aussi ce qui oblige à utiliser un debounce de 120 ms et un mutex temporel.
+For Google, Apple and Yandex, `update-url` does `window.location.replace(newUrl)`, a full navigation: HTML, JS, tiles, WebGL. With 4 maps and `disableHardwareAcceleration()`, this is heavy. It is also what requires a 120 ms debounce and a time-based mutex.
 
-**Proposition**, par ordre de rentabilité :
-1. **Synchroniser en fin de geste** plutôt que pendant : attendre `pointerup` + inertie, ou ~300 ms sans changement d'URL. On recharge alors une seule fois par geste.
-2. **API JS in-page par fournisseur**, en gardant le rechargement comme repli. Déplacer ces stratégies dans `providers.js` sous la forme `applyView(wv, view)` :
-   - Bing : déjà fait, mais via un balayage `for (k in window)` à chaque sync. Mettre en cache l'objet carte trouvé (`window.__mmMap`).
-   - Yandex : instance `ymaps` / map si elle est exposée (à explorer).
-   - Apple : MapKit JS (`mapkit.maps[0].setCenterAnimated` / `region`), à explorer.
-   - Google : pas d'API publique sur maps.google.com. On garde l'URL, ou à défaut on simule molette/drag (fragile).
-3. Option radicale : remplacer Google, Bing et Apple par leurs **SDK officiels** dans une page locale (Maps JS API, MapKit JS, Yandex JS API). On obtient une sync parfaite et sans rechargement, mais il faut des clés d'API et les quotas gratuits. Pour un usage perso, les quotas gratuits suffisent largement. **C'est la solution propre si la fluidité est prioritaire**, mais on perd l'interface native des sites (Street View, avis, etc.).
+**Suggestion**, most worthwhile first:
+1. **Synchronize at the end of the gesture** rather than during it: wait for `pointerup` + inertia, or about 300 ms without a URL change. There is then a single reload per gesture.
+2. **In-page JS API per provider**, keeping the reload as a fallback. Move these strategies to `providers.js` as `applyView(wv, view)`:
+   - Bing: already done, but by scanning `for (k in window)` at each sync. Cache the map object once found (`window.__mmMap`).
+   - Yandex: `ymaps` / map instance if exposed (to explore).
+   - Apple: MapKit JS (`mapkit.maps[0].setCenterAnimated` / `region`), to explore.
+   - Google: no public API on maps.google.com. Keep the URL, or simulate wheel/drag as a last resort (fragile).
+3. Radical option: replace Google, Bing and Apple with their **official SDKs** in a local page (Maps JS API, MapKit JS, Yandex JS API). Sync would be perfect and without reload, but API keys and free quotas are needed. For personal use, the free quotas are more than enough. **This is the clean solution if smoothness comes first**, at the cost of the sites' own interface (Street View, reviews, etc.).
 
-### P2 — Quatre mécanismes de détection en parallèle · **Moyenne**
-- Polling invité toutes les 200 ms dans chaque webview ([webview-preload.js:125](src/webview-preload.js#L125)).
-- Polling hôte `getURL()` toutes les 250 ms ([app.js:104](src/renderer/app.js#L104)).
-- IPC `url-changed`, hook `history` (deux fois : monde principal et monde preload).
+### P2. Four detection mechanisms in parallel · **Medium**
+- Guest polling every 200 ms in each webview ([webview-preload.js:125](src/webview-preload.js#L125)).
+- Host `getURL()` polling every 250 ms ([app.js:104](src/renderer/app.js#L104)).
+- `url-changed` IPC, `history` hook (twice: main world and preload world).
 - `did-navigate-in-page` + `did-navigate`.
 
-Le même changement est donc traité jusqu'à 4 fois. De plus, l'injection d'un `<script>` inline dans le monde principal ([webview-preload.js:44](src/webview-preload.js#L44)) est **probablement bloquée par la CSP de Google Maps** (script-src avec nonce) (à vérifier dans la console de la webview).
+The same change is therefore handled up to 4 times. In addition, injecting an inline `<script>` into the main world ([webview-preload.js:44](src/webview-preload.js#L44)) is **probably blocked by Google Maps' CSP** (script-src with a nonce) (to verify in the webview console).
 
-**Proposition** : Electron émet nativement `did-navigate-in-page` sur `pushState`/`replaceState`/`hash`. Tester si cet événement suffit à lui seul. Si oui, supprimer les hooks `history`, les deux pollings et l'injection de script. Sinon, garder **un** seul polling, côté hôte, et un seul hook via `contextBridge.executeInMainWorld` (qui n'est pas soumis à la CSP de la page).
+**Suggestion**: Electron natively emits `did-navigate-in-page` on `pushState`/`replaceState`/`hash`. Test whether this event is enough on its own. If so, remove the `history` hooks, both pollings and the script injection. Otherwise keep **one** polling, on the host side, and one hook through `contextBridge.executeInMainWorld` (not subject to the page's CSP).
 
-### P3 — Accélération matérielle désactivée · **Moyenne**
+### P3. Hardware acceleration disabled · **Medium**
 [main.js:19](src/main.js#L19)
 
-Les 4 cartes WebGL sont rendues par le CPU (SwiftShader). C'est sans doute un contournement d'un bug graphique, dont la raison n'est pas documentée.
+The 4 WebGL maps are rendered by the CPU (SwiftShader). This is probably a workaround for a graphics bug, and the reason is not documented.
 
-**Proposition** : retester sans la ligne, sur la version actuelle d'Electron et des pilotes. Si un souci persiste, essayer plutôt `--disable-gpu-compositing` ou `--use-angle=d3d11`, ou rendre l'option configurable (variable d'env ou fichier de config).
+**Suggestion**: test again without this line, with the current Electron version and drivers. If a problem remains, try `--disable-gpu-compositing` or `--use-angle=d3d11` instead, or make the option configurable (environment variable or configuration file).
 
-### P4 — Divers · **Basse**
-- Les panneaux cachés (`display:none`) continuent de tourner. Mettre en pause les timers et le rendu des webviews cachées via `backgroundThrottling`, ou les décharger (`about:blank`) au-delà d'un certain temps.
-- Une petite interval de 400 ms clique les boutons de consentement pendant 6 s, dans chaque chargement de page, donc à chaque sync tant que P1 n'est pas réglé.
-- `onBeforeSendHeaders` s'exécute sur **toutes** les requêtes de toutes les cartes. Utiliser le filtre `{ urls: ['*://*.google.com/*', …] }` de l'API `webRequest`.
+### P4. Miscellaneous · **Low**
+- Hidden panes (`display:none`) keep running. Pause the timers and rendering of hidden webviews with `backgroundThrottling`, or unload them (`about:blank`) after some time.
+- A 400 ms interval clicks the consent buttons for 6 s at each page load, so at each sync as long as P1 is not solved.
+- `onBeforeSendHeaders` runs on **all** requests of all maps. Use the `{ urls: ['*://*.google.com/*', …] }` filter of the `webRequest` API.
 
 ---
 
-## 3. Sécurité (pondérée « usage perso »)
+## 3. Security (weighted for personal use)
 
-### S1 — `ignore-certificate-errors` global · **Haute**
+### S1. Global `ignore-certificate-errors` · **High**
 [main.js:22](src/main.js#L22)
 
-Ce réglage désactive **toute** vérification TLS pour l'app entière : webviews, fetch Nominatim, session persistante. Sur un Wi-Fi public, n'importe qui peut intercepter la session (y compris les cookies Google de la partition `persist:multimap`, si tu t'y connectes). Le commentaire parle d'« avertissements mineurs ». Ces avertissements sont du bruit dans la console et ne justifient pas ce réglage.
+This setting disables **all** TLS verification for the whole app: webviews, Nominatim fetch, persistent session. On a public Wi-Fi, anyone can intercept the session (including the Google cookies of the `persist:multimap` partition, if you sign in). The comment mentions "minor warnings". Those warnings are noise in the console and do not justify this setting.
 
-**Proposition** : supprimer la ligne. Si une erreur précise réapparaît, la traiter au cas par cas avec `app.on('certificate-error')` et un filtre sur l'hôte.
+**Suggestion**: remove the line. If a specific error comes back, handle it with `app.on('certificate-error')` and a filter on the host.
 
-### S2 — En-têtes anti-frame supprimés inutilement · **Moyenne**
+### S2. Anti-frame headers removed for nothing · **Medium**
 [main.js:93-107](src/main.js#L93-L107)
 
-Supprimer `X-Frame-Options` et `frame-ancestors` ne sert à rien avec `<webview>`, qui n'est pas une iframe. En revanche, cela affaiblit la protection anti-clickjacking de tous les sites chargés. Seuls les en-têtes en minuscules sont traités de toute façon.
+Removing `X-Frame-Options` and `frame-ancestors` is useless with `<webview>`, which is not an iframe. It does weaken the anti-clickjacking protection of every loaded site. Only lowercase headers are handled anyway.
 
-**Proposition** : supprimer tout le bloc `onHeadersReceived`, puis vérifier que les 4 cartes s'affichent toujours.
+**Suggestion**: remove the whole `onHeadersReceived` block, then check that the 4 maps still show.
 
-### S3 — `innerHTML` alimenté par des données externes · **Moyenne**
+### S3. `innerHTML` fed with external data · **Medium**
 [app.js:168](src/renderer/app.js#L168), [app.js:746](src/renderer/app.js#L746), [app.js:795](src/renderer/app.js#L795)
 
-Plusieurs données arrivent dans `innerHTML` sans échappement :
-- `display_name` venant de Nominatim (données OSM, éditables par n'importe qui) ;
-- les noms de favoris ;
-- la requête de recherche et les URL des webviews, via `logEvent`.
+Several values reach `innerHTML` without escaping:
+- `display_name` from Nominatim (OSM data, which anyone can edit);
+- bookmark names;
+- the search query and the webview URLs, through `logEvent`.
 
-La fenêtre principale expose `multimap.openExternal(url)` sans filtre de protocole et a `webviewTag: true`. Une injection pourrait donc lancer un protocole arbitraire sur la machine. Le risque est faible en pratique, mais la correction est simple.
+The main window exposes `multimap.openExternal(url)` without a protocol filter and has `webviewTag: true`. An injection could therefore start an arbitrary protocol on the machine. The risk is low in practice, but the fix is simple.
 
-**Proposition** :
-- utiliser `textContent` partout. Pour les logs, passer un message structuré (`{text, highlights}`) plutôt que du HTML ;
-- dans `preload.js`, n'autoriser que `https:` dans `openExternal` ;
-- ajouter une CSP stricte au `index.html` (`default-src 'self'; connect-src https://nominatim.openstreetmap.org; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com`).
+**Suggestion**:
+- use `textContent` everywhere. For logs, pass a structured message (`{text, highlights}`) rather than HTML;
+- in `preload.js`, only allow `https:` in `openExternal`;
+- add a strict CSP to `index.html` (`default-src 'self'; connect-src https://nominatim.openstreetmap.org; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com`).
 
-### S4 — Durcissement Electron · **Basse**
-- La fenêtre principale tourne avec `sandbox: false` ([main.js:124](src/main.js#L124)), uniquement pour pouvoir faire `require('path')` dans le preload. Calculer le chemin du preload invité dans `main.js` et le passer via `additionalArguments` ou un `ipcRenderer.sendSync`, puis réactiver le sandbox.
-- Pas de `will-attach-webview` : rien n'empêche une webview d'être créée avec d'autres `webPreferences`. Ajouter ce handler pour imposer le preload et l'isolation.
-- `allowpopups` sans `setWindowOpenHandler` : les popups des sites ouvrent des `BrowserWindow` non contrôlées. Les rediriger vers `shell.openExternal` (https uniquement) ou les refuser.
+### S4. Electron hardening · **Low**
+- The main window runs with `sandbox: false` ([main.js:124](src/main.js#L124)), only to be able to call `require('path')` in the preload. Compute the path of the guest preload in `main.js`, pass it through `additionalArguments` or an `ipcRenderer.sendSync`, then enable the sandbox again.
+- No `will-attach-webview`: nothing prevents a webview from being created with other `webPreferences`. Add this handler to enforce the preload and the isolation.
+- `allowpopups` without `setWindowOpenHandler`: popups opened by the sites create uncontrolled `BrowserWindow`s. Redirect them to `shell.openExternal` (https only) or deny them.
 
-### S5 — Cookie de consentement Google figé · **Info**
+### S5. Hard-coded Google consent cookie · **Info**
 [main.js:55-77](src/main.js#L55-L77)
 
-La valeur `SOCS` est datée du 09/07/2024 (`gws_20240709`). Google peut l'invalider à tout moment, et la page de consentement reviendrait. Le cookie est aussi injecté deux fois (via `cookies.set` et dans chaque en-tête). La correspondance `url.includes('.google.')` attrape aussi des URL sans rapport qui contiennent cette chaîne.
+The `SOCS` value is dated 2024-07-09 (`gws_20240709`). Google can invalidate it at any time, and the consent page would come back. The cookie is also injected twice (through `cookies.set` and in each header). The `url.includes('.google.')` test also catches unrelated URLs that contain this string.
 
-**Proposition** : garder seulement `cookies.set`, et compter sur la redirection `consent.google.com → continue` comme repli. Isoler la valeur dans une constante commentée.
+**Suggestion**: keep only `cookies.set`, and rely on the `consent.google.com → continue` redirection as a fallback. Isolate the value in a commented constant.
 
-### S6 — User-Agent figé sur Chrome 126 · **Basse**
+### S6. User-Agent frozen on Chrome 126 · **Low**
 [main.js:26](src/main.js#L26)
 
-Electron 44 embarque un Chromium bien plus récent. Annoncer un UA qui ne correspond pas aux capacités réelles (Client Hints, fonctionnalités) est un signal classique de bot pour Google et Yandex, et peut provoquer des captchas ou une page « navigateur non supporté ».
+Electron 44 embeds a much more recent Chromium. Announcing a UA that does not match the real capabilities (Client Hints, features) is a classic bot signal for Google and Yandex, and can cause captchas or an "unsupported browser" page.
 
-**Proposition** : construire l'UA à partir de `process.versions.chrome`, ou simplement retirer le jeton `Electron/x.y` de l'UA par défaut.
+**Suggestion**: build the UA from `process.versions.chrome`, or simply remove the `Electron/x.y` token from the default UA.
 
 ---
 
-## 4. Qualité de code & architecture
+## 4. Code quality and architecture
 
-### Q1 — Pas de git · **Haute**
-Le dossier n'est pas un dépôt (`git status` → *not a git repository*), alors que tu parles d'un dépôt privé : soit le `.git` est ailleurs, soit il n'a jamais été initialisé. Avant toute refonte :
+### Q1. No git · **High**
+The folder is not a repository (`git status` → *not a git repository*), although you mention a private repository: either the `.git` is elsewhere, or it was never initialized. Before any rework:
 ```
 git init
 echo node_modules/ > .gitignore
-git add . && git commit -m "État initial avant audit"
+git add . && git commit -m "Initial state before audit"
 ```
 
-### Q2 — Code dupliqué de normalisation · **Moyenne**
-Le clamp latitude `Math.max(-85.0511, …)`, le wrap longitude `((lng+180)%360+360)%360-180` et le clamp zoom sont copiés une dizaine de fois dans `providers.js` et `app.js`.
+### Q2. Duplicated normalization code · **Medium**
+The latitude clamp `Math.max(-85.0511, …)`, the longitude wrap `((lng+180)%360+360)%360-180` and the zoom clamp are copied about ten times in `providers.js` and `app.js`.
 
-**Proposition** : créer un module `geo.js` avec `clampLat`, `wrapLng`, `clampZoom` et `normalizeView(view)`, utilisé partout.
+**Suggestion**: create a `geo.js` module with `clampLat`, `wrapLng`, `clampZoom` and `normalizeView(view)`, used everywhere.
 
-### Q3 — Logique spécifique aux fournisseurs dispersée dans `app.js` · **Moyenne**
-Des branches `if (p.id === 'bing')` / `if (p.id === 'google')` se trouvent dans `synchronizeViews` et `setGlobalLayer` ([app.js:478](src/renderer/app.js#L478), [app.js:562](src/renderer/app.js#L562)). De même, les sélecteurs DOM de Google et Yandex sont codés en dur dans le preload invité.
+### Q3. Provider-specific logic scattered in `app.js` · **Medium**
+`synchronizeViews` and `setGlobalLayer` contain `if (p.id === 'bing')` / `if (p.id === 'google')` branches ([app.js:478](src/renderer/app.js#L478), [app.js:562](src/renderer/app.js#L562)). Likewise, the Google and Yandex DOM selectors are hard-coded in the guest preload.
 
-**Proposition** : enrichir chaque provider avec `applyView(wv, view)`, `applyLayer(wv, layer)` et éventuellement `guestCss`/`consentSelectors`. `app.js` ne fait plus que boucler sur les providers. C'est exactement l'idée de « profils fournisseurs modulaires » de la spec (§8), et ajouter OSM, Cartes.app ou IGN devient trivial.
+**Suggestion**: extend each provider with `applyView(wv, view)`, `applyLayer(wv, layer)` and possibly `guestCss`/`consentSelectors`. `app.js` then only loops over the providers. This is exactly the "modular provider profiles" idea of the spec (§8), and adding OSM, Cartes.app or IGN becomes trivial.
 
-### Q4 — Aucun test, alors que le cœur s'y prête parfaitement · **Moyenne**
-`parseUrl` / `getUrl` sont des fonctions pures, et ce sont elles qui casseront en premier quand un fournisseur changera son format d'URL.
+### Q4. No tests, although the core is perfectly suited to them · **Medium**
+`parseUrl` / `getUrl` are pure functions, and they are the first that will break when a provider changes its URL format.
 
-**Proposition** : écrire `test/providers.test.js` avec `node:test` (aucune dépendance à ajouter) :
-- des aller-retours `parseUrl(getUrl(v)) ≈ v` pour chaque provider ;
-- un jeu d'**URL réelles** copiées depuis chaque site (formats `@lat,lng,850a,35y`, `1500m`, `!3d…!4d…`, Bing `cp=…%7E…`, Yandex inversé, Apple `center=`…) ;
-- `"test": "node --test"` dans `package.json`.
+**Suggestion**: write `test/providers.test.js` with `node:test` (no dependency to add):
+- `parseUrl(getUrl(v)) ≈ v` round trips for each provider;
+- a set of **real URLs** copied from each site (`@lat,lng,850a,35y`, `1500m`, `!3d…!4d…`, Bing `cp=…%7E…`, reversed Yandex, Apple `center=`…);
+- `"test": "node --test"` in `package.json`.
 
-### Q5 — Code mort / API inutilisées · **Basse**
-- IPC `window-minimize/maximize/close` : la fenêtre a un cadre natif et aucun bouton de l'UI n'appelle ces API.
-- `toggle-devtools` est exposé mais n'est appelable depuis nulle part. Avec `Menu.setApplicationMenu(null)`, il n'y a plus non plus de `Ctrl+Shift+I`. Proposition : un raccourci `F12` vers `toggleDevTools`, pour l'hôte et pour la webview survolée (`wv.openDevTools()`).
-- La neutralisation de la géolocalisation dans le monde preload ([webview-preload.js:21-33](src/webview-preload.js#L21-L33)) est sans effet, car ce monde est isolé de la page. Le refus est déjà assuré par `setPermissionRequestHandler`. On peut supprimer ce bloc et sa copie injectée.
-- La classe CSS `.pane-provider-select` n'est pas utilisée.
-- Le clic DOM sur la minimap Google (`tryToggleGoogleLayerDom`) est suivi 120 ms plus tard d'un `loadURL` qui fait le travail de toute façon. Ce clic peut même inverser la couche à tort.
+### Q5. Dead code / unused APIs · **Low**
+- `window-minimize/maximize/close` IPC: the window has a native frame and no button of the interface calls these APIs.
+- `toggle-devtools` is exposed but cannot be called from anywhere. With `Menu.setApplicationMenu(null)`, there is no `Ctrl+Shift+I` either. Suggestion: an `F12` shortcut to `toggleDevTools`, for the host and for the hovered webview (`wv.openDevTools()`).
+- Neutralizing geolocation in the preload world ([webview-preload.js:21-33](src/webview-preload.js#L21-L33)) has no effect, since this world is isolated from the page. `setPermissionRequestHandler` already denies it. This block and its injected copy can be removed.
+- The `.pane-provider-select` CSS class is not used.
+- The DOM click on the Google minimap (`tryToggleGoogleLayerDom`) is followed 120 ms later by a `loadURL` that does the work anyway. This click can even switch the layer the wrong way.
 
-### Q6 — `localStorage.clear()` sur Google à chaque passage en Plan · **Basse**
+### Q6. `localStorage.clear()` on Google at each switch to Map · **Low**
 [webview-preload.js:324](src/webview-preload.js#L324), [main.js:50](src/main.js#L50)
 
-Le localStorage et le sessionStorage de google.com sont effacés à chaque démarrage et à chaque bascule vers Plan, ce qui fait perdre les préférences du site. C'est un contournement de la mémorisation du mode satellite par Google. Une fois la couche portée par l'URL (`!1e3` présent ou absent), ce n'est probablement plus nécessaire (à vérifier).
+google.com's localStorage and sessionStorage are cleared at each start and at each switch to Map, which loses the site's preferences. This works around Google remembering the satellite mode. Once the URL carries the layer (`!1e3` present or absent), it is probably no longer needed (to verify).
 
-### Q7 — `package.json` · **Basse**
-- Ajouter `"private": true` (empêche un `npm publish` accidentel).
-- Remplir `description`, et remplacer le script `test` factice (voir Q4).
-- Optionnel : `"lint": "eslint src"` avec une config minimale.
+### Q7. `package.json` · **Low**
+- Add `"private": true` (prevents an accidental `npm publish`).
+- Fill in `description`, and replace the dummy `test` script (see Q4).
+- Optional: `"lint": "eslint src"` with a minimal configuration.
 
-### Q8 — CSS · **Basse**
-- `* { user-select: none }` empêche de sélectionner le texte des logs et des coordonnées. Le réactiver sur `.logs-body`.
-- `height: calc(100% - 104px)` code en dur la hauteur des barres ([styles.css:616](src/renderer/styles.css#L616)). `.app-container` est déjà en flex column, donc `flex: 1; min-height: 0` suffit.
-- Google Fonts est chargé depuis le réseau. Hors ligne, la police de repli s'applique (pas grave). On peut embarquer les polices en local.
+### Q8. CSS · **Low**
+- `* { user-select: none }` prevents selecting the text of the logs and the coordinates. Enable it again on `.logs-body`.
+- `height: calc(100% - 104px)` hard-codes the height of the bars ([styles.css:616](src/renderer/styles.css#L616)). `.app-container` is already a flex column, so `flex: 1; min-height: 0` is enough.
+- Google Fonts is loaded from the network. Offline, the fallback font applies (not a problem). The fonts can be bundled locally.
 
 ---
 
 ## 5. Documentation
 
-### D1 — README et SPECIFICATIONS ne correspondent plus au code · **Basse**
-- La spec cite **Cartes.app** et OSM comme fournisseurs, la stack **React + TypeScript** et **WebContentsView**. Le code utilise **Bing**, du JS pur et `<webview>`.
-- Le README promet « lissage à 60 FPS », « suggestions automatiques » (c'est vrai) et des favoris « personnalisés » (cassé, voir B2).
-- Le README fait `cd f:\GitHub\Multimap` (chemin local en dur).
+### D1. README and SPECIFICATIONS no longer match the code · **Low**
+- The spec lists **Cartes.app** and OSM as providers, the **React + TypeScript** stack and **WebContentsView**. The code uses **Bing**, plain JS and `<webview>`.
+- The README promises "60 FPS smoothing", "automatic suggestions" (true) and "custom" bookmarks (broken, see B2).
+- The README uses `cd f:\GitHub\Multimap` (hard-coded local path).
 
-**Proposition** :
-- marquer la spec comme « vision / backlog » ;
-- tenir dans le README une section « État réel » et une section « Limitations connues » (rechargement à chaque sync, Google sans API, etc.) ;
-- documenter **pourquoi** l'accélération matérielle est coupée (P3).
+**Suggestion**:
+- mark the spec as "vision / backlog";
+- keep an "Actual state" and a "Known limitations" section in the README (reload at each sync, Google without an API, etc.);
+- document **why** hardware acceleration is off (P3).
 
-### D2 — `<webview>` vs `WebContentsView` · **Info**
-Electron déconseille officiellement `<webview>` (bugs d'architecture, évolution incertaine) et recommande `WebContentsView`. Migrer coûterait cher, car il faudrait gérer le layout côté processus principal. Ce n'est pas urgent pour un projet perso, mais c'est à garder en tête si `<webview>` casse lors d'une mise à jour d'Electron.
-
----
-
-## 6. Idées de fonctionnalités
-
-Classées par ratio utilité / effort, de la plus rentable à la moins rentable :
-
-| ID | Idée | Effort |
-|---|---|---|
-| F1 | **Mémoriser la dernière session** (position, zoom, couche, disposition, sync on/off) dans `localStorage` et la restaurer au lancement | S |
-| F2 | **Choisir les fournisseurs de chaque panneau** (menu déroulant dans `.pane-toolbar` ; la classe CSS `.pane-provider-select` existe déjà) | M |
-| F3 | **Verrou de sync par panneau** (la spec §3.1 parle de « désynchroniser temporairement un onglet ») | S |
-| F4 | Ajouter **OpenStreetMap, IGN Géoportail/Cartes.app, Esri World Imagery** (URL avec hash, faciles à synchroniser, sans rechargement) | S par provider (après Q3) |
-| F5 | Gestion des favoris : supprimer, renommer, réordonner, **export/import GeoJSON** (spec §7.3) | M |
-| F6 | Navigation clavier dans les suggestions de recherche (↑ ↓ Entrée Échap), et respect de la politique Nominatim (≤ 1 requête/s, User-Agent identifiant l'app : nom générique, sans email) | S |
-| F7 | Copier les coordonnées en plusieurs formats (DD, DMS, lien Google/OSM) | S |
-| F8 | Curseur miroir : un point indiquant sur les autres cartes la position survolée (spec §3.1). Nécessite une conversion pixel ↔ lat/lng par fournisseur | L |
-| F9 | Zoom fractionnaire : Google accepte `16.5z`, mais `getUrl` arrondit à l'entier. Garder la décimale là où le fournisseur l'accepte | S |
-| F10 | Raccourci de lancement Windows / packaging minimal (`electron-builder --dir`) pour éviter `npm start` | S |
+### D2. `<webview>` vs `WebContentsView` · **Info**
+Electron officially advises against `<webview>` (architecture bugs, uncertain future) and recommends `WebContentsView`. Migrating would be expensive, since the main process would have to handle the layout. It is not urgent for a personal project, but keep it in mind if `<webview>` breaks after an Electron update.
 
 ---
 
-## Annexe — Inventaire
+## 6. Feature ideas
 
-| Fichier | Lignes | Rôle |
+Sorted by usefulness / effort, most worthwhile first:
+
+| ID | Idea | Effort |
 |---|---|---|
-| [src/main.js](src/main.js) | 185 | Fenêtre, session, cookies, en-têtes, IPC fenêtre |
-| [src/preload.js](src/preload.js) | 18 | Pont `window.multimap` |
-| [src/webview-preload.js](src/webview-preload.js) | 356 | Détection d'URL, consentement, CSS Yandex, ordres de l'hôte |
+| F1 | **Remember the last session** (position, zoom, layer, layout, sync on/off) in `localStorage` and restore it at launch | S |
+| F2 | **Choose the provider of each pane** (dropdown in `.pane-toolbar`; the `.pane-provider-select` CSS class already exists) | M |
+| F3 | **Per-pane sync lock** (§3.1 of the spec mentions "temporarily unsyncing a tab") | S |
+| F4 | Add **OpenStreetMap, IGN Géoportail/Cartes.app, Esri World Imagery** (hash URLs, easy to synchronize, without reload) | S per provider (after Q3) |
+| F5 | Bookmark management: delete, rename, reorder, **GeoJSON export/import** (spec §7.3) | M |
+| F6 | Keyboard navigation in the search suggestions (↑ ↓ Enter Esc), and compliance with the Nominatim policy (≤ 1 request/s, User-Agent identifying the app: generic name, no email) | S |
+| F7 | Copy the coordinates in several formats (DD, DMS, Google/OSM link) | S |
+| F8 | Mirror cursor: a dot showing the hovered position on the other maps (spec §3.1). Needs a pixel ↔ lat/lng conversion per provider | L |
+| F9 | Fractional zoom: Google accepts `16.5z`, but `getUrl` rounds to an integer. Keep the decimal where the provider accepts it | S |
+| F10 | Windows launch shortcut / minimal packaging (`electron-builder --dir`) to avoid `npm start` | S |
+
+---
+
+## Appendix: inventory on the day of the audit
+
+| File | Lines | Role |
+|---|---|---|
+| [src/main.js](src/main.js) | 185 | Window, session, cookies, headers, window IPC |
+| [src/preload.js](src/preload.js) | 18 | `window.multimap` bridge |
+| [src/webview-preload.js](src/webview-preload.js) | 356 | URL detection, consent, Yandex CSS, host orders |
 | [src/providers.js](src/providers.js) | 209 | `getUrl` / `parseUrl` × 4 |
-| [src/renderer/app.js](src/renderer/app.js) | 954 | État, sync, layouts, recherche, favoris, logs |
+| [src/renderer/app.js](src/renderer/app.js) | 954 | State, sync, layouts, search, bookmarks, logs |
 | [src/renderer/index.html](src/renderer/index.html) | 203 | UI |
-| [src/renderer/styles.css](src/renderer/styles.css) | 1 037 | Thème |
-| `src/icon.png` | 577 Ko | Icône. Un `.ico` multi-résolution serait plus adapté à Windows et bien plus léger |
+| [src/renderer/styles.css](src/renderer/styles.css) | 1,037 | Theme |
+| `src/icon.png` | 577 KB | Icon. A multi-resolution `.ico` would suit Windows better and be much lighter |
 
-Dépendances : uniquement `electron@44.8.0` (dev). Pas d'autre dépendance tierce, donc surface de chaîne d'approvisionnement minimale.
+Dependencies: only `electron@44.8.0` (dev). No other third-party dependency, so a minimal supply chain surface.

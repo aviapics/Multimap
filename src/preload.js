@@ -1,18 +1,18 @@
 /**
- * MultiMap Desktop — Main Window Preload Script (sandboxé)
- * Expose un pont minimal et filtré vers le processus principal.
+ * MultiMap Desktop — Main Window Preload Script (sandboxed)
+ * Exposes a minimal, filtered bridge to the main process.
  */
 
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('multimap', {
   platform: process.platform,
-  // https uniquement (vérifié aussi côté processus principal)
+  // https only (also checked in the main process)
   openExternal: (url) => ipcRenderer.invoke('open-external', String(url)),
   writeClipboard: (text) => ipcRenderer.invoke('write-clipboard', String(text)),
-  // Géocodage Nominatim via le processus principal (1 requête/s, User-Agent identifiant l'app)
+  // Nominatim geocoding through the main process (1 request/s, User-Agent identifying the app)
   geocode: (query, limit) => ipcRenderer.invoke('geocode', String(query), Number(limit)),
-  // Raccourcis globaux interceptés par le processus principal (actifs même si le focus est dans une carte)
+  // Global shortcuts intercepted by the main process (active even when a map has the focus)
   onShortcut: (callback) => ipcRenderer.on('shortcut', (event, name) => callback(name)),
   onFullScreenChanged: (callback) => ipcRenderer.on('fullscreen-changed', (event, value) => callback(Boolean(value)))
 });

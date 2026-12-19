@@ -1,7 +1,7 @@
 /**
- * Tests des fournisseurs : getUrl / parseUrl.
- * Objectif : détecter au plus tôt un changement de format d'URL chez un fournisseur.
- * Lancer avec : npm test
+ * Provider tests: getUrl / parseUrl.
+ * Goal: detect as early as possible a URL format changed by a provider.
+ * Run with: npm test
  */
 
 const { test, describe } = require('node:test');
@@ -10,11 +10,11 @@ const { PROVIDERS, MAP_ONLY_ATTRIBUTE, buildMapOnlyCss } = require('../src/provi
 
 const byId = Object.fromEntries(PROVIDERS.map((p) => [p.id, p]));
 
-// getUrl arrondit à 6 décimales (~0,1 m) et le zoom à l'entier
+// getUrl rounds to 6 decimals (~0.1 m) and the zoom to an integer
 const COORD_EPS = 1e-6;
 
 function assertView(actual, expected, label = '') {
-  assert.ok(actual, `${label} : parseUrl a renvoyé null`);
+  assert.ok(actual, `${label}: parseUrl returned null`);
   assert.ok(Math.abs(actual.lat - expected.lat) <= COORD_EPS, `${label} : lat ${actual.lat} ≠ ${expected.lat}`);
   assert.ok(Math.abs(actual.lng - expected.lng) <= COORD_EPS, `${label} : lng ${actual.lng} ≠ ${expected.lng}`);
   if (expected.zoom !== undefined) {
@@ -22,18 +22,18 @@ function assertView(actual, expected, label = '') {
     assert.ok(Math.abs(actual.zoom - expected.zoom) <= tol, `${label} : zoom ${actual.zoom} ≠ ${expected.zoom}`);
   }
   if (expected.layer !== undefined) {
-    assert.equal(actual.layer, expected.layer, `${label} : couche`);
+    assert.equal(actual.layer, expected.layer, `${label}: layer`);
   }
 }
 
 describe('Aller-retour parseUrl(getUrl(v)) ≈ v', () => {
   const views = [
     { lat: 48.8584, lng: 2.2945, zoom: 16 },        // Paris
-    { lat: -33.856784, lng: 151.215297, zoom: 12 }, // Sydney (hémisphère sud, longitude est)
+    { lat: -33.856784, lng: 151.215297, zoom: 12 }, // Sydney (southern hemisphere, eastern longitude)
     { lat: 40.758, lng: -73.9855, zoom: 18 },       // New York (longitude ouest)
     { lat: 64.1466, lng: -21.9426, zoom: 5 },       // Reykjavik (faible zoom)
     { lat: 0, lng: 0, zoom: 3 },                    // Origine
-    // Régression : un 2nd nombre commençant par « 2 » perdait ce chiffre (séparateur [,%2C\s])
+    // Regression: a 2nd number starting with "2" lost this digit (separator [,%2C\s])
     { lat: 29.9792, lng: 31.1342, zoom: 16 },       // Gizeh (Yandex : ll=31.13,29.97)
     { lat: -26.2041, lng: 28.0473, zoom: 13 },      // Johannesburg (Apple : ll=-26.20,28.04)
     { lat: 22.3193, lng: 114.1694, zoom: 14 }       // Hong Kong
@@ -54,28 +54,28 @@ describe('Aller-retour parseUrl(getUrl(v)) ≈ v', () => {
 
 describe('Normalisation', () => {
   for (const p of PROVIDERS) {
-    test(`${p.id} : longitude hors plage ramenée dans [-180, 180)`, () => {
+    test(`${p.id}: out-of-range longitude brought back into [-180, 180)`, () => {
       const parsed = p.parseUrl(p.getUrl(10, 190, 10, 'map'));
       assert.ok(parsed);
       assert.ok(Math.abs(parsed.lng - -170) <= COORD_EPS, `lng = ${parsed.lng}`);
     });
 
-    test(`${p.id} : latitude bornée à ±85.0511 (Web Mercator)`, () => {
+    test(`${p.id}: latitude bounded to ±85.0511 (Web Mercator)`, () => {
       const parsed = p.parseUrl(p.getUrl(89, 0, 10, 'map'));
       assert.ok(parsed);
       assert.ok(parsed.lat <= 85.0511, `lat = ${parsed.lat}`);
     });
 
-    test(`${p.id} : URL sans coordonnées → null`, () => {
+    test(`${p.id}: URL without coordinates → null`, () => {
       assert.equal(p.parseUrl('https://example.com/'), null);
     });
   }
 });
 
-describe('Google : formats d\'URL réels', () => {
+describe('Google: real URL formats', () => {
   const g = byId.google;
 
-  test('plan avec zoom en z', () => {
+  test('map with zoom in z', () => {
     assertView(g.parseUrl('https://www.google.com/maps/@48.8583701,2.2944813,17z?entry=ttu'),
       { lat: 48.8583701, lng: 2.2944813, zoom: 17, layer: 'map' });
   });
@@ -85,28 +85,28 @@ describe('Google : formats d\'URL réels', () => {
       { lat: 48.8583701, lng: 2.2944813, zoom: 16.5 });
   });
 
-  test('satellite avec altitude en a (850a ≈ zoom 16 à Paris)', () => {
+  test('satellite with altitude in a (850a ≈ zoom 16 in Paris)', () => {
     assertView(g.parseUrl('https://www.google.com/maps/@48.8584,2.2945,850a,35y,0h,0t/data=!3m1!1e3?entry=ttu'),
       { lat: 48.8584, lng: 2.2945, zoom: 16, zoomTol: 0.15, layer: 'satellite' });
   });
 
-  test('satellite avec altitude en m', () => {
+  test('satellite with altitude in m', () => {
     const parsed = g.parseUrl('https://www.google.com/maps/@48.8584,2.2945,1500m/data=!3m1!1e3?entry=ttu');
     assertView(parsed, { lat: 48.8584, lng: 2.2945, layer: 'satellite' });
     assert.ok(parsed.zoom > 14 && parsed.zoom < 16, `zoom = ${parsed.zoom}`);
   });
 
-  test('sans zoom explicite → zoom par défaut', () => {
+  test('without explicit zoom → default zoom', () => {
     assertView(g.parseUrl('https://www.google.com/maps/@48.8584,2.2945/data=!3m1!1e3'),
       { lat: 48.8584, lng: 2.2945, zoom: 16, layer: 'satellite' });
   });
 
-  test('fiche lieu : les coordonnées @ priment sur !3d/!4d', () => {
+  test('place page: the @ coordinates take precedence over !3d/!4d', () => {
     const url = 'https://www.google.com/maps/place/Tour+Eiffel/@48.8583701,2.2919064,17z/data=!3m1!4b1!4m6!3m5!1s0x47e66e2964e34e2d:0x8ddca9ee380ef7e0!8m2!3d48.8583701!4d2.2944813';
     assertView(g.parseUrl(url), { lat: 48.8583701, lng: 2.2919064, zoom: 17 });
   });
 
-  test('repli !3d/!4d quand il n\'y a pas de @', () => {
+  test('!3d/!4d fallback when there is no @', () => {
     const url = 'https://www.google.com/maps/place/Tour+Eiffel/data=!4m6!3m5!1s0x0:0x0!8m2!3d48.8583701!4d2.2944813';
     assertView(g.parseUrl(url), { lat: 48.8583701, lng: 2.2944813 });
   });
@@ -122,15 +122,15 @@ test('Google: Street View and photos are not read as a map', () => {
   assert.ok(Math.abs(tilted.zoom - 16) < 0.1);
 });
 
-describe('Bing : formats d\'URL réels', () => {
+describe('Bing: real URL formats', () => {
   const b = byId.bing;
 
-  test('cp avec ~ encodé (%7E)', () => {
+  test('cp with encoded ~ (%7E)', () => {
     assertView(b.parseUrl('https://www.bing.com/maps?cp=48.858400%7E2.294500&lvl=16.0&style=r'),
       { lat: 48.8584, lng: 2.2945, zoom: 16, layer: 'map' });
   });
 
-  test('styles aériens a, h, b → satellite', () => {
+  test('aerial styles a, h, b → satellite', () => {
     for (const s of ['a', 'h', 'b']) {
       assert.equal(b.parseUrl(`https://www.bing.com/maps?cp=48.8584~2.2945&lvl=15&style=${s}`).layer, 'satellite', s);
     }
@@ -142,7 +142,7 @@ describe('Bing : formats d\'URL réels', () => {
   });
 });
 
-describe('Apple : formats d\'URL réels', () => {
+describe('Apple: real URL formats', () => {
   const a = byId.apple;
 
   test('ll + z + t=k', () => {
@@ -150,7 +150,7 @@ describe('Apple : formats d\'URL réels', () => {
       { lat: 48.8584, lng: 2.2945, zoom: 16, layer: 'satellite' });
   });
 
-  test('center encodé (%2C)', () => {
+  test('encoded center (%2C)', () => {
     assertView(a.parseUrl('https://maps.apple.com/?center=48.8584%2C2.2945&z=15'),
       { lat: 48.8584, lng: 2.2945, zoom: 15, layer: 'map' });
   });
@@ -160,15 +160,15 @@ describe('Apple : formats d\'URL réels', () => {
   });
 });
 
-describe('Yandex : formats d\'URL réels', () => {
+describe('Yandex: real URL formats', () => {
   const y = byId.yandex;
 
-  test('ll inversé (longitude, latitude)', () => {
+  test('reversed ll (longitude, latitude)', () => {
     assertView(y.parseUrl('https://yandex.com/maps/?ll=2.294500%2C48.858400&z=16&l=map'),
       { lat: 48.8584, lng: 2.2945, zoom: 16, layer: 'map' });
   });
 
-  test('chemin avec ville + satellite hybride', () => {
+  test('path with a city + hybrid satellite', () => {
     assertView(y.parseUrl('https://yandex.com/maps/10502/paris/?l=sat%2Cskl&ll=2.294500%2C48.858400&z=17'),
       { lat: 48.8584, lng: 2.2945, zoom: 17, layer: 'satellite' });
   });
@@ -179,8 +179,8 @@ describe('Yandex : formats d\'URL réels', () => {
   });
 });
 
-describe('Couche explicite ou par défaut (layerExplicit)', () => {
-  test('getUrl porte toujours la couche, quel que soit le fournisseur (avec imagerie satellite)', () => {
+describe('Explicit or default layer (layerExplicit)', () => {
+  test('getUrl always carries the layer, whatever the provider (with satellite imagery)', () => {
     for (const p of PROVIDERS.filter((x) => x.supportsSatellite !== false)) {
       for (const layer of ['map', 'satellite']) {
         const parsed = p.parseUrl(p.getUrl(48.8584, 2.2945, 16, layer));
@@ -190,36 +190,36 @@ describe('Couche explicite ou par défaut (layerExplicit)', () => {
     }
   });
 
-  test('Bing sans style= → couche non explicite', () => {
+  test('Bing without style= → layer not explicit', () => {
     assert.equal(byId.bing.parseUrl('https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16').layerExplicit, false);
   });
 
-  test('Apple sans t= → couche non explicite', () => {
+  test('Apple without t= → layer not explicit', () => {
     assert.equal(byId.apple.parseUrl('https://maps.apple.com/?ll=48.8584,2.2945&z=16').layerExplicit, false);
   });
 
-  test('Yandex sans l= → couche non explicite', () => {
+  test('Yandex without l= → layer not explicit', () => {
     assert.equal(byId.yandex.parseUrl('https://yandex.com/maps/?ll=2.2945%2C48.8584&z=16').layerExplicit, false);
   });
 
-  test('Yandex : satellite reconnu quel que soit l\'ordre des calques (skl,sat)', () => {
+  test('Yandex: satellite recognized whatever the order of the layers (skl,sat)', () => {
     const parsed = byId.yandex.parseUrl('https://yandex.com/maps/?ll=2.2945%2C48.8584&z=16&l=skl%2Csat');
     assert.equal(parsed.layer, 'satellite');
     assert.equal(parsed.layerExplicit, true);
   });
 
-  test('Google : absence de !1e3 = Plan, considéré comme explicite', () => {
+  test('Google: no !1e3 = Map, considered explicit', () => {
     const parsed = byId.google.parseUrl('https://www.google.com/maps/@48.8584,2.2945,16z');
     assert.equal(parsed.layer, 'map');
     assert.equal(parsed.layerExplicit, true);
   });
 });
 
-describe('applyViewScript (sync sans rechargement, P1)', () => {
+describe('applyViewScript (sync without reload, P1)', () => {
   const vm = require('node:vm');
   const view = { lat: 48.8584, lng: 2.2945, zoom: 16 };
 
-  // Exécute le script dans un contexte isolé où `window` est l'objet global
+  // Runs the script in an isolated context where `window` is the global object
   function runInFakePage(script, globals, setup) {
     const ctx = vm.createContext({ ...globals });
     ctx.window = ctx;
@@ -227,11 +227,11 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
     return vm.runInContext(script, ctx);
   }
 
-  test('Google n\'a pas de chemin sans rechargement', () => {
+  test('Google has no path without reload', () => {
     assert.equal(byId.google.applyViewScript, undefined);
   });
 
-  test('Bing : trouve l\'objet carte exposé et appelle setView', () => {
+  test('Bing: finds the exposed map object and calls setView', () => {
     const calls = [];
     const fakeMap = { setView: (o) => calls.push(o), getCenter: () => ({}) };
     function Location(lat, lng) { this.latitude = lat; this.longitude = lng; }
@@ -248,7 +248,7 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
     assert.equal(calls[0].animate, false);
   });
 
-  test('Bing / MapLibre : jumpTo avec le décalage de zoom mesuré (lvl 16 ↔ zoom MapLibre 15)', () => {
+  test('Bing / MapLibre: jumpTo with the measured zoom offset (lvl 16 ↔ MapLibre zoom 15)', () => {
     const calls = [];
     const ml = { jumpTo: (o) => calls.push(o), getZoom: () => 15 };
     const ok = runInFakePage(byId.bing.applyViewScript({ lat: 40, lng: -73, zoom: 12 }), {
@@ -261,9 +261,9 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
     assert.equal(calls[0].zoom, 11);
   });
 
-  test('Bing / MapLibre : cible placée au centre du PANNEAU, pas du conteneur sous la barre de recherche', () => {
+  test('Bing / MapLibre: target at the center of the PANE, not of the container under the search bar', () => {
     const calls = [];
-    // Panneau 960×440 ; conteneur de carte sous une barre de 80 px : top 80, hauteur 360
+    // 960×440 pane; map container under an 80 px bar: top 80, height 360
     const ml = {
       easeTo: (o) => calls.push(o),
       jumpTo: () => { throw new Error('easeTo attendu'); },
@@ -276,17 +276,17 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
       innerHeight: 440,
       location: { href: 'https://www.bing.com/maps?cp=40~-73&lvl=16' }
     });
-    // Centre du panneau y=220, centre du conteneur y=80+180=260 → offset de −40 px (vers le haut)
+    // Center of the pane y=220, center of the container y=80+180=260 → offset of −40 px (up)
     assert.equal(calls[0].offset[0], 0);
     assert.equal(calls[0].offset[1], -40);
     assert.equal(calls[0].duration, 0);
-    // Écart renvoyé à l'hôte pour corriger la position que Bing rapporte
+    // Offset returned to the host to correct the position reported by Bing
     assert.equal(result.ok, true);
     assert.equal(result.offsetX, 0);
     assert.equal(result.offsetY, -40);
   });
 
-  test('Bing / MapLibre : pas de décalage si lvl et zoom MapLibre coïncident', () => {
+  test('Bing / MapLibre: no offset if lvl and the MapLibre zoom match', () => {
     const calls = [];
     const ml = { jumpTo: (o) => calls.push(o), getZoom: () => 16 };
     runInFakePage(byId.bing.applyViewScript({ lat: 40, lng: -73, zoom: 12 }), {
@@ -296,7 +296,7 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
     assert.equal(calls[0].zoom, 12);
   });
 
-  test('Bing / MapLibre : décalage aberrant ou URL sans lvl → décalage par défaut de 1', () => {
+  test('Bing / MapLibre: absurd offset or URL without lvl → default offset of 1', () => {
     const calls = [];
     const ml = { jumpTo: (o) => calls.push(o), getZoom: () => 3 };
     runInFakePage(byId.bing.applyViewScript({ lat: 40, lng: -73, zoom: 12 }), {
@@ -311,20 +311,20 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
     assert.equal(calls[1].zoom, 11);
   });
 
-  test('Bing : renvoie false sans Microsoft.Maps (repli URL)', () => {
+  test('Bing: returns false without Microsoft.Maps (URL fallback)', () => {
     assert.equal(runInFakePage(byId.bing.applyViewScript(view), {}), false);
   });
 
-  test('Bing : une propriété de window qui lève une exception est ignorée', () => {
+  test('Bing: a window property that throws is ignored', () => {
     const ok = runInFakePage(byId.bing.applyViewScript(view), { Microsoft: { Maps: { Location: function () {} } } }, (ctx) => {
-      // Getter piégé placé AVANT l'objet carte dans l'ordre d'énumération
-      Object.defineProperty(ctx, 'trap', { enumerable: true, get() { throw new Error('piège'); } });
+      // Booby-trapped getter placed BEFORE the map object in the enumeration order
+      Object.defineProperty(ctx, 'trap', { enumerable: true, get() { throw new Error('trap'); } });
       ctx.map = { setView() {}, getCenter() {} };
     });
     assert.equal(ok, true);
   });
 
-  test('Apple : appelle setRegionAnimated avec une emprise cohérente avec le zoom', () => {
+  test('Apple: calls setRegionAnimated with an extent consistent with the zoom', () => {
     let region = null;
     function Coordinate(lat, lng) { this.latitude = lat; this.longitude = lng; }
     function CoordinateSpan(latDelta, lngDelta) { this.latitudeDelta = latDelta; this.longitudeDelta = lngDelta; }
@@ -336,15 +336,15 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
     assert.equal(ok, true);
     assert.equal(region.center.latitude, view.lat);
     assert.equal(region.animate, false);
-    // 1024 px à zoom 16 : 360 * 1024 / (256 * 65536) ≈ 0.02197°
+    // 1024 px at zoom 16: 360 * 1024 / (256 * 65536) ≈ 0.02197°
     assert.ok(Math.abs(region.span.longitudeDelta - 360 * 1024 / (256 * 65536)) < 1e-9);
   });
 
-  test('Apple : renvoie false sans mapkit (repli URL)', () => {
+  test('Apple: returns false without mapkit (URL fallback)', () => {
     assert.equal(runInFakePage(byId.apple.applyViewScript(view), {}), false);
   });
 
-  test('Yandex : appelle setCenter([lat, lng], zoom) sans animation', () => {
+  test('Yandex: calls setCenter([lat, lng], zoom) without animation', () => {
     const calls = [];
     const fakeMap = { setCenter: (...a) => calls.push(a), getZoom: () => 10, getCenter: () => [0, 0] };
     const ok = runInFakePage(byId.yandex.applyViewScript(view), { ymapInstance: fakeMap });
@@ -355,19 +355,19 @@ describe('applyViewScript (sync sans rechargement, P1)', () => {
     assert.equal(calls[0][2].duration, 0);
   });
 
-  test('Yandex : renvoie false sans objet carte (repli URL)', () => {
+  test('Yandex: returns false without a map object (URL fallback)', () => {
     assert.equal(runInFakePage(byId.yandex.applyViewScript(view), { foo: {} }), false);
   });
 });
 
-describe('guestScript (scripts exécutés à chaque chargement)', () => {
+describe('guestScript (scripts run at each load)', () => {
   const vm = require('node:vm');
 
   const LOADED_URL = 'https://yandex.com/maps/?ll=2.330466%2C48.858400&z=16&l=map';
   const SHIFTED_URL = 'https://yandex.com/maps/?ll=2.334966%2C48.858400&z=16&l=map';
 
-  // Exécute le script avec un faux document, une fausse page et des timers synchrones contrôlés.
-  // Un clic sur le bouton simule le comportement de Yandex : l'URL se décale (centre recalculé).
+  // Runs the script with a fake document, a fake page and controlled synchronous timers.
+  // A click on the button simulates the behavior of Yandex: the URL shifts (center recomputed).
   function runGuestScript(script, buttonLeft) {
     const intervals = [];
     const pushed = [];
@@ -388,24 +388,24 @@ describe('guestScript (scripts exécutés à chaque chargement)', () => {
       clearInterval: (id) => { intervals[id - 1] = null; },
       setTimeout: (fn) => fn()
     });
-    const result = vm.runInContext(script, ctx); // promesse du diagnostic renvoyé à l'hôte
+    const result = vm.runInContext(script, ctx); // promise of the diagnostic returned to the host
     for (let i = 0; i < 40; i++) intervals.forEach((fn) => fn && fn());
     return { clicks, pushed, events, finalUrl: location.href, result };
   }
 
-  test('Yandex : replie le volet ouvert une seule fois et rapporte les URL avant / après', async () => {
+  test('Yandex: collapses the open sidebar only once and reports the URLs before / after', async () => {
     const r = runGuestScript(byId.yandex.guestScript, 428);
     const info = await r.result;
     assert.equal(info.clicked, true);
     assert.equal(info.before, LOADED_URL);
     assert.equal(info.after, SHIFTED_URL);
     assert.equal(r.clicks, 1);
-    // Plus de « retour arrière » simulé : le décalage est compensé à l'envoi par l'hôte
+    // No simulated "way back" any more: the host compensates the offset
     assert.deepEqual(r.pushed, []);
     assert.deepEqual(r.events, []);
   });
 
-  test('Yandex : le décalage mesuré sur ces URL vaut 210 px (valeur déclarée)', async () => {
+  test('Yandex: the offset measured on these URLs is 210 px (declared value)', async () => {
     const Geo = require('../src/geo.js');
     const info = await runGuestScript(byId.yandex.guestScript, 428).result;
     const before = byId.yandex.parseUrl(info.before);
@@ -413,31 +413,31 @@ describe('guestScript (scripts exécutés à chaque chargement)', () => {
     assert.equal(Math.round(Geo.lngDeltaInPixels(before.lng, after.lng, before.zoom)), byId.yandex.urlCenterShiftPx);
   });
 
-  test('Yandex : ne touche pas un volet déjà replié (le bouton le rouvrirait)', async () => {
+  test('Yandex: leaves an already collapsed sidebar alone (the button would open it again)', async () => {
     const r = runGuestScript(byId.yandex.guestScript, 8);
     assert.equal((await r.result).clicked, false);
     assert.equal(r.clicks, 0);
     assert.deepEqual(r.pushed, []);
   });
 
-  test('Yandex : bouton absent → aucun clic, abandon après la fenêtre d\'essai', () => {
+  test('Yandex: button missing → no click, gives up after the trial window', () => {
     const r = runGuestScript(byId.yandex.guestScript, null);
     assert.equal(r.clicks, 0);
   });
 });
 
-describe('Zoom décimal (F9)', () => {
-  test('Google, Bing, Yandex : zoom au dixième conservé dans l\'URL et relu', () => {
+describe('Decimal zoom (F9)', () => {
+  test('Google, Bing, Yandex: zoom with one decimal kept in the URL and read back', () => {
     for (const id of ['google', 'bing', 'yandex']) {
       const p = byId[id];
       const url = p.getUrl(48.8584, 2.2945, 16.54, 'map');
       assert.equal(p.parseUrl(url).zoom, 16.5, `${id} : ${url}`);
     }
     assert.match(byId.google.getUrl(48.8584, 2.2945, 16.5, 'map'), /,16\.5z/);
-    assert.match(byId.google.getUrl(48.8584, 2.2945, 16, 'map'), /,16z/); // pas de « 16.0z »
+    assert.match(byId.google.getUrl(48.8584, 2.2945, 16, 'map'), /,16z/); // no "16.0z"
   });
 
-  test('Apple : zoom entier dans l\'URL (le décimal passe par MapKit)', () => {
+  test('Apple: integer zoom in the URL (the decimal goes through MapKit)', () => {
     assert.match(byId.apple.getUrl(48.8584, 2.2945, 16.5, 'map'), /&z=17&/);
   });
 });
@@ -450,62 +450,62 @@ describe('OpenStreetMap (F4)', () => {
       { lat: 48.85837, lng: 2.29448, zoom: 17, layer: 'map' });
   });
 
-  test('fragment avec calques et longitude négative', () => {
+  test('fragment with layers and negative longitude', () => {
     assertView(o.parseUrl('https://www.openstreetmap.org/#map=12/40.7580/-73.9855&layers=C'),
       { lat: 40.758, lng: -73.9855, zoom: 12 });
   });
 
-  test('jamais de couche explicite : OSM ne fait pas basculer les autres cartes', () => {
+  test('layer never explicit: OSM does not switch the other maps', () => {
     assert.equal(o.parseUrl(o.getUrl(48.8584, 2.2945, 16, 'satellite')).layerExplicit, false);
   });
 
-  test("zoom entier dans l'URL", () => {
+  test('integer zoom in the URL', () => {
     assert.match(o.getUrl(48.8584, 2.2945, 16.5, 'map'), /#map=17\//);
   });
 
-  test("même base d'URL d'une vue à l'autre : seul le fragment change (pas de rechargement)", () => {
+  test('same base URL from one view to another: only the fragment changes (no reload)', () => {
     const a = o.getUrl(48.8584, 2.2945, 16, 'map');
     const b = o.getUrl(40.758, -73.9855, 12, 'map');
     assert.equal(a.split('#')[0], b.split('#')[0]);
   });
 });
 
-describe('Google Satellite : conversion distance → zoom calibrée (dépend de la taille du panneau)', () => {
+describe('Google Satellite: calibrated distance → zoom conversion (depends on the pane size)', () => {
   const { googleAltitudeK, GOOGLE_ALTITUDE_K } = require('../src/providers.js');
   const g = byId.google;
-  // Panneau de grille (~440 px de haut) à Paris au zoom 16 : Google écrit environ 691 m
+  // Grid pane (~440 px high) in Paris at zoom 16: Google writes about 691 m
   const url = 'https://www.google.com/maps/@48.8584,2.2945,691m/data=!3m1!1e3?entry=ttu';
 
-  test('sans calibrage, la constante par défaut donne ~16.3 (écart observé dans le journal)', () => {
+  test('without calibration, the default constant gives ~16.3 (difference seen in the log)', () => {
     const p = g.parseUrl(url);
     assert.equal(p.altitude, 691);
     assert.equal(p.altitudeUnit, 'm');
     assert.ok(Math.abs(p.zoom - 16.3) < 0.05, `zoom = ${p.zoom}`);
   });
 
-  test('après calibrage sur un écho connu (zoom 16 envoyé), la même URL redonne 16', () => {
+  test('after calibration on a known echo (zoom 16 sent), the same URL gives 16 again', () => {
     const K = googleAltitudeK(691, 16, 48.8584);
     assert.equal(g.parseUrl(url, { altitudeK: { m: K } }).zoom, 16);
-    // un zoom ultérieur est lu avec la même constante : distance divisée par 2 = un cran de plus
+    // a later zoom is read with the same constant: distance divided by 2 = one more level
     const closer = 'https://www.google.com/maps/@48.8584,2.2945,345.5m/data=!3m1!1e3';
     assert.equal(g.parseUrl(closer, { altitudeK: { m: K } }).zoom, 17);
   });
 
-  test('chaque unité a sa propre constante (« a » non affectée par le calibrage de « m »)', () => {
+  test('each unit has its own constant ("a" not affected by the calibration of "m")', () => {
     const K = googleAltitudeK(691, 16, 48.8584);
     const alt = 'https://www.google.com/maps/@48.8584,2.2945,850a,35y/data=!3m1!1e3';
     assert.equal(g.parseUrl(alt, { altitudeK: { m: K } }).zoom, g.parseUrl(alt).zoom);
-    assert.ok(K < GOOGLE_ALTITUDE_K); // panneau plus petit que la fenêtre de calibrage d'origine
+    assert.ok(K < GOOGLE_ALTITUDE_K); // pane smaller than the original calibration window
   });
 });
 
-describe('Google : zoom décimal en Plan, entier en Satellite', () => {
+describe('Google: decimal zoom in Map, integer in Satellite', () => {
   const g = byId.google;
-  test('capacité déclarée selon la couche', () => {
+  test('capability declared depending on the layer', () => {
     assert.equal(g.fractionalZoom('map'), true);
     assert.equal(g.fractionalZoom('satellite'), false);
   });
-  test("l'URL Satellite porte un zoom entier, l'URL Plan garde le décimal", () => {
+  test('the Satellite URL carries an integer zoom, the Map URL keeps the decimal', () => {
     assert.match(g.getUrl(44.684569, 33.553176, 17.3, 'satellite'), /,17z\/data=/);
     assert.match(g.getUrl(44.684569, 33.553176, 17.3, 'map'), /,17\.3z\?/);
   });

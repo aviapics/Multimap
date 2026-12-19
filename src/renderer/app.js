@@ -1,18 +1,18 @@
 /**
  * MultiMap Desktop — Client Application Controller
- * Gère l'orchestration des WebViews cartographiques, la détection des mouvements,
- * l'anti-boucle infinie (Mutex), le géocodage, la synchronisation des couches
- * et le journal des événements en temps réel (Event Log).
+ * Orchestrates the map webviews, the detection of movements,
+ * the protection against infinite loops, the geocoding, the layer synchronization
+ * and the real-time event log.
  */
 
-// Cartes affichées dans chaque emplacement, mémorisées entre les sessions (F2, F4).
-// Déclaré AVANT `state`, qui l'utilise dès son initialisation (via loadPaneSlots).
+// Maps shown in each slot, remembered between sessions (F2, F4).
+// Declared BEFORE `state`, which uses it as soon as it is initialized (through loadPaneSlots).
 const SLOT_LAYOUTS = {
   duo: { key: 'multimap_duo_panes', count: 2, fallback: ['google', 'bing'] },
   grid: { key: 'multimap_grid_panes', count: 4, fallback: ['google', 'bing', 'apple', 'yandex'] }
 };
 
-// État Global de l'Application
+// Global state of the app
 const state = {
   lat: 48.8584,
   lng: 2.2945,
@@ -26,16 +26,16 @@ const state = {
   mirrorCursor: false, // F8
   fires: 'off', // NASA FIRMS overlay: 'off' | '24hrs' | '7days'
   mapOnly: true, // hide the sites' own interface (on by default)
-  duoPanes: loadPaneSlots('duo'),   // cartes des modes Duo (F2), dans l'ordre des emplacements
-  gridPanes: loadPaneSlots('grid'), // cartes de la grille 2×2 (F4 : 5 fournisseurs pour 4 places)
-  lockedPanes: new Set(), // cartes temporairement sorties de la synchronisation (F3)
+  duoPanes: loadPaneSlots('duo'),   // maps of the Duo modes (F2), in the order of the slots
+  gridPanes: loadPaneSlots('grid'), // maps of the 2×2 grid (F4: more providers than slots)
+  lockedPanes: new Set(), // maps temporarily taken out of the synchronization (F3)
   logs: [],
   logFilter: 'all',
   autoScrollLogs: true,
   isLogsOpen: false
 };
 
-// Références DOM
+// DOM references
 const elements = {
   viewsContainer: document.getElementById('viewsContainer'),
   tabsNav: document.getElementById('tabsNav'),
@@ -203,10 +203,10 @@ function initFires() {
 
 /* --------------------------------------------------------------------------
    Curseur miroir (F8)
-   Toutes les cartes synchronisées partagent centre, zoom et projection (Web Mercator) :
-   un point à (dx, dy) pixels du centre de la carte survolée est à (dx, dy) pixels du centre
-   de chacune des autres. Masqué pendant un glisser (les autres cartes ne suivent qu'en fin
-   de geste) et sur les cartes désynchronisées (F3).
+   All synchronized maps share center, zoom and projection (Web Mercator):
+   a point (dx, dy) pixels from the center of the hovered map is (dx, dy) pixels from the center
+   of each of the others. Hidden during a drag (the other maps only follow at the end
+   of the gesture) and on unsynced maps (F3).
    -------------------------------------------------------------------------- */
 let mirrorFrame = null;
 function showMirrorCursor(sourceId, dx, dy) {
@@ -250,9 +250,9 @@ function setMirrorCursor(enabled) {
 }
 
 /* --------------------------------------------------------------------------
-   Verrou de synchronisation par panneau (F3)
-   Une carte verrouillée ne pilote plus les autres et ne les suit plus (position et couche).
-   Au déverrouillage, elle est recalée sur la vue courante.
+   Per-pane synchronization lock (F3)
+   A locked map no longer drives the others nor follows them (position and layer).
+   When unlocked, it is realigned on the current view.
    -------------------------------------------------------------------------- */
 function togglePaneLock(providerId) {
   const provider = PROVIDERS.find((p) => p.id === providerId);
@@ -283,7 +283,7 @@ function togglePaneLock(providerId) {
 }
 
 /* --------------------------------------------------------------------------
-   Choix des cartes en mode Duo (F2), mémorisé entre les sessions
+   Choice of the maps in Duo mode (F2), remembered between sessions
    -------------------------------------------------------------------------- */
 function loadPaneSlots(kind) {
   const { key, count, fallback } = SLOT_LAYOUTS[kind];
@@ -303,14 +303,14 @@ function savePaneSlots(kind) {
   } catch (e) {}
 }
 
-// Emplacements de la disposition courante (null en vue Onglets)
+// Slots of the current layout (null in Tabs view)
 function currentSlotKind() {
   if (state.currentLayout === 'split-v' || state.currentLayout === 'split-h') return 'duo';
   if (state.currentLayout === 'grid-4') return 'grid';
   return null;
 }
 
-// Affiche la carte newId à l'emplacement occupé jusqu'ici par currentId (échange si déjà affichée)
+// Shows map newId in the slot used so far by currentId (swap if it is already shown)
 function assignPaneSlot(currentId, newId) {
   const kind = currentSlotKind();
   if (!kind || currentId === newId) return;
@@ -325,11 +325,11 @@ function assignPaneSlot(currentId, newId) {
   updatePanesVisibility();
 }
 
-// Registre des WebViews créées : id -> DOMElement
+// Registry of the created webviews: id -> DOMElement
 const webviews = new Map();
 
-// Dernière vue connue de chaque panneau : id -> { lat, lng, zoom, layer }
-// Sert à resynchroniser un panneau qui redevient visible (B3).
+// Last known view of each pane: id -> { lat, lng, zoom, layer }
+// Used to resynchronize a pane that becomes visible again (B3).
 const lastAppliedView = new Map();
 
 function snapshotView() {
@@ -345,17 +345,17 @@ function viewDiffersFromState(view) {
 }
 
 /* --------------------------------------------------------------------------
-   Verrou anti-écho par carte, basé sur la valeur attendue (B5)
-   Quand on envoie une vue à une carte, elle passe « en attente » : tant que l'URL
-   qu'elle remonte ne correspond pas à la vue envoyée, on l'ignore (URL intermédiaires
-   pendant le rechargement). L'attente se termine dès que l'écho attendu arrive,
-   dès que l'utilisateur interagit avec cette carte, ou au bout de PENDING_TIMEOUT_MS.
+   Per-map echo lock, based on the expected value (B5)
+   When a view is sent to a map, the map becomes "pending": as long as the URL it
+   reports does not match the view sent, it is ignored (intermediate URLs
+   during the reload). The wait ends as soon as the expected echo arrives,
+   as soon as the user interacts with this map, or after PENDING_TIMEOUT_MS.
    -------------------------------------------------------------------------- */
 const PENDING_TIMEOUT_MS = 4000;
 const navigating = new Set(); // ids of the maps loading a new page on our request
 const pendingSync = new Map(); // id -> { view, until }
 
-// sentZoom : zoom réellement envoyé à cette carte (entier ou décimal selon le fournisseur, F9)
+// sentZoom: zoom really sent to this map (integer or decimal depending on the provider, F9)
 function markPending(providerId, sentZoom, attempt = 0) {
   const view = snapshotView();
   view.zoom = Number.isFinite(sentZoom) ? sentZoom : Math.round(view.zoom);
@@ -363,7 +363,7 @@ function markPending(providerId, sentZoom, attempt = 0) {
   pendingSync.set(providerId, { view, until: Date.now() + PENDING_TIMEOUT_MS * 2 ** attempt });
 }
 
-// Une vue remontée correspond-elle (à quelques pixels près) à la vue attendue ?
+// Does a reported view match (within a few pixels) the expected view?
 // The layer counts only when the URL states it: some sites remove this parameter.
 function matchesExpectedView(parsed, expected, tolerancePx = 4) {
   if (parsed.layerExplicit && parsed.layer !== expected.layer) return false;
@@ -377,7 +377,7 @@ function matchesExpectedView(parsed, expected, tolerancePx = 4) {
     && (!parsed.zoom || Math.abs(parsed.zoom - expected.zoom) <= 0.15); // rounding of the sites: 0.1
 }
 
-// Signets préconfigurés
+// Default bookmarks
 const DEFAULT_BOOKMARKS = [
   { name: 'Eiffel Tower, Paris', lat: 48.8584, lng: 2.2945, zoom: 16 },
   { name: 'Mont-Saint-Michel, France', lat: 48.6360, lng: -1.5115, zoom: 16 },
@@ -415,7 +415,7 @@ function pollMaps() {
 }
 
 function init() {
-  loadSession(); // F1 : avant buildPanes, pour que les cartes s'ouvrent sur la dernière position
+  loadSession(); // F1: before buildPanes, so that the maps open on the last position
   loadBookmarks();
   buildTabs();
   buildPanes();
@@ -426,11 +426,11 @@ function init() {
   initFires();
   watchPaneSizes();
 
-  // F1 : sauvegarde de la session (toutes les 2 s si elle a changé, et à la fermeture)
+  // F1: session saved (every 2 s if it has changed, and on closing)
   setInterval(saveSession, 2000);
   window.addEventListener('beforeunload', saveSession);
 
-  // Fin de la période de stabilisation initiale après 2,5s
+  // End of the initial stabilization period after 2.5 s
   setTimeout(() => {
     isStartupGracePeriod = false;
     // A move made meanwhile has been seen but not handled
@@ -439,21 +439,21 @@ function init() {
     logEvent('system', 'STARTUP_READY', 'Startup stabilization period over. Synchronization is active.');
   }, 2500);
 
-  // Filet de sécurité unique : polling hôte via getURL() (reflète aussi pushState/replaceState).
-  // Les événements did-navigate* restent la source principale (voir attachWebviewEvents).
+  // Single safety net: host polling through getURL() (also reflects pushState/replaceState).
+  // The did-navigate* events remain the main source (see attachWebviewEvents).
   setInterval(pollMaps, 250);
 
   logEvent('system', 'INIT', `MultiMap Desktop initialized at [${state.lat}, ${state.lng}].`);
 }
 
 /* ==========================================================================
-   CONSOLE / JOURNAL DES ÉVÉNEMENTS (LOG SYSTEM)
+   CONSOLE / EVENT LOG (LOG SYSTEM)
    ========================================================================== */
 const MAX_LOGS = 500;
 
 /**
- * Ajoute une entrée au journal. `message` est du HTML : toute donnée externe
- * (recherche, Nominatim, URL, nom de favori) doit y être passée par escapeHtml().
+ * Adds an entry to the log. `message` is HTML: any external data
+ * (search, Nominatim, URL, bookmark name) must go through escapeHtml().
  */
 function logEvent(source, action, message) {
   const now = new Date();
@@ -472,12 +472,12 @@ function logEvent(source, action, message) {
     state.logs.shift();
   }
 
-  // Mettre à jour les badges compteurs
+  // Update the counter badges
   const count = state.logs.length;
   if (elements.logCounter) elements.logCounter.textContent = count;
   if (elements.logBadge) elements.logBadge.textContent = `${count} event${count === 1 ? '' : 's'}`;
 
-  // Affichage immédiat seulement si la console est ouverte (sinon reconstruite à l'ouverture, B7)
+  // Displayed right away only if the console is open (otherwise rebuilt on opening, B7)
   if (state.isLogsOpen && (state.logFilter === 'all' || state.logFilter === source)) {
     appendLogToDom(entry);
   }
@@ -502,7 +502,7 @@ function appendLogToDom(entry) {
 
   elements.logsBody.appendChild(row);
 
-  // Le DOM ne garde jamais plus de MAX_LOGS lignes (B7)
+  // The DOM never keeps more than MAX_LOGS lines (B7)
   while (elements.logsBody.childElementCount > MAX_LOGS) {
     elements.logsBody.firstElementChild.remove();
   }
@@ -588,7 +588,7 @@ function fallbackCopyText(text, successMessage) {
   }
 }
 
-// DOMParser produit un document inerte : aucun script ni chargement d'image n'est déclenché
+// DOMParser produces an inert document: no script nor image loading is triggered
 function htmlToText(html) {
   return new DOMParser().parseFromString(String(html), 'text/html').body.textContent || '';
 }
@@ -635,7 +635,7 @@ function buildPanes() {
     pane.id = `pane-${p.id}`;
     pane.dataset.providerId = p.id;
 
-    // Barre d'outils individuelle pour chaque panneau en mode grille
+    // Toolbar of each pane in grid mode
     const toolbar = document.createElement('div');
     toolbar.className = 'pane-toolbar';
     toolbar.innerHTML = `
@@ -653,7 +653,7 @@ function buildPanes() {
       </div>
     `;
 
-    // Conteneur de la WebView
+    // Container of the webview
     const webviewWrapper = document.createElement('div');
     webviewWrapper.className = 'pane-webview-wrapper';
 
@@ -662,17 +662,17 @@ function buildPanes() {
     wv.setAttribute('allowpopups', 'true');
     wv.setAttribute('partition', 'persist:multimap');
 
-    // URL initiale générée
+    // Generated initial URL
     const initialUrl = providerUrl(p);
     wv.src = initialUrl;
     lastSentUrl.set(p.id, initialUrl);
     lastAppliedView.set(p.id, snapshotView());
     untouched.add(p.id);
 
-    // Écoute des événements de la WebView
+    // Listen to the events of the webview
     attachWebviewEvents(wv, p);
 
-    // Réticule propre au panneau, centré sur la webview (affiché via .show-crosshair sur le conteneur)
+    // Crosshair of the pane, centered on the webview (shown through .show-crosshair on the container)
     const crosshair = document.createElement('div');
     crosshair.className = 'crosshair-overlay';
     crosshair.innerHTML = '<div class="crosshair-circle"></div><div class="crosshair-line h"></div><div class="crosshair-line v"></div>';
@@ -685,7 +685,7 @@ function buildPanes() {
     webviewWrapper.appendChild(fires);
     webviewWrapper.appendChild(crosshair);
 
-    // Point du curseur miroir (F8), positionné par showMirrorCursor
+    // Dot of the mirror cursor (F8), positioned by showMirrorCursor
     const mirror = document.createElement('div');
     mirror.className = 'mirror-cursor hidden';
     webviewWrapper.appendChild(mirror);
@@ -695,12 +695,12 @@ function buildPanes() {
 
     webviews.set(p.id, wv);
 
-    // Le panneau maître est désigné uniquement par l'IPC 'user-interaction' du preload invité
-    // (pointerdown / wheel / keydown dans la carte). Un simple survol ne suffit plus (B6) ;
-    // les événements souris au-dessus d'une <webview> ne remontent de toute façon pas au DOM hôte.
+    // The leading pane is chosen only by the 'user-interaction' IPC of the guest preload
+    // (pointerdown / wheel / keydown in the map). Hovering is no longer enough (B6);
+    // mouse events over a <webview> do not reach the host DOM anyway.
 
-    // Choix de la carte de ce panneau en mode Duo (le select revient sur ce panneau : c'est
-    // l'autre panneau qui prend sa place)
+    // Choice of the map of this pane in Duo mode (the select goes back to this pane: the
+    // other pane takes its place)
     const providerSelect = toolbar.querySelector('.pane-provider-select');
     providerSelect.addEventListener('change', () => {
       const newId = providerSelect.value;
@@ -708,10 +708,10 @@ function buildPanes() {
       assignPaneSlot(p.id, newId);
     });
 
-    // F3 : verrou de synchronisation propre à ce panneau
+    // F3: synchronization lock of this pane
     toolbar.querySelector('.btn-pane-lock').addEventListener('click', () => togglePaneLock(p.id));
 
-    // Boutons de toolbar du pane
+    // Buttons of the pane toolbar
     toolbar.querySelector('.btn-pane-reload').addEventListener('click', () => {
       reloadMap(p);
       logEvent(p.id, 'RELOAD', `Manual reload of ${p.name}.`);
@@ -728,7 +728,7 @@ function buildPanes() {
 }
 
 /* ==========================================================================
-   GESTION DES ÉVÉNEMENTS DES WEBVIEWS (SYNCHRONISATION)
+   WEBVIEW EVENTS (SYNCHRONIZATION)
    ========================================================================== */
 // Maps that kept a decimal zoom while the others were rounded (see snapZoomIfNeeded): correcting them
 // means a reload, which waits until the user has moved on to another map.
@@ -767,8 +767,8 @@ function reloadMap(provider) {
 }
 
 function attachWebviewEvents(wv, provider) {
-  // 1. Interaction réelle de l'utilisateur dans la carte : elle devient maître,
-  //    et une éventuelle attente d'écho sur cette carte est levée.
+  // 1. Real user interaction in the map: it becomes the leader,
+  //    and a possible echo wait on this map is cleared.
   wv.addEventListener('ipc-message', (event) => {
     if (event.channel === 'user-interaction') {
       untouched.delete(provider.id);
@@ -790,8 +790,8 @@ function attachWebviewEvents(wv, provider) {
     }
   });
 
-  // 2. Navigations internes (pushState / replaceState / hash) et navigations complètes.
-  //    Électron les émet nativement : plus besoin de hooker history dans la page.
+  // 2. In-page navigations (pushState / replaceState / hash) and full navigations.
+  //    Electron emits them natively: no need to hook history in the page any more.
   wv.addEventListener('did-navigate-in-page', (event) => {
     if (event.isMainFrame === false) return;
     requested.delete(wv);
@@ -802,7 +802,7 @@ function attachWebviewEvents(wv, provider) {
     onGuestUrl(provider, event.url);
   });
 
-  // À chaque chargement de page : CSS, script et bannières de consentement propres au fournisseur
+  // At each page load: CSS, script and consent banners specific to the provider
   wv.addEventListener('dom-ready', () => {
     navigating.delete(provider.id);
     applyGuestCustomizations(wv, provider);
@@ -815,17 +815,17 @@ function attachWebviewEvents(wv, provider) {
 }
 
 /* --------------------------------------------------------------------------
-   Compensation du décalage propre à un site (urlCenterShiftPx, Yandex)
+   Compensation of the offset specific to a site (urlCenterShiftPx, Yandex)
    -------------------------------------------------------------------------- */
 /*
- * Écart entre la position RAPPORTÉE par une carte (son URL) et ce qui est réellement affiché au
- * centre du panneau, en pixels écran : visible = rapportée + (x, y) ; x > 0 vers l'est, y > 0 vers
- * le sud. Cas connus :
- *  - Yandex : après repli du volet, l'URL indique un point 210 px à l'est du centre → x = −210 ;
- *  - Bing : MapLibre centre sur son conteneur, qui commence sous la barre de recherche → y ≈ −40.
- * Mesuré à chaque chargement (guestScript) et, pour Bing, à chaque déplacement (applyViewScript).
+ * Offset between the position REPORTED by a map (its URL) and what is really displayed at the
+ * center of the pane, in screen pixels: visible = reported + (x, y); x > 0 to the east, y > 0 to
+ * the south. Known cases:
+ *  - Yandex: once the sidebar is collapsed, the URL gives a point 210 px east of the center → x = −210;
+ *  - Bing: MapLibre centers on its container, which starts under the search bar → y ≈ −40.
+ * Measured at each load (guestScript) and, for Bing, at each move (applyViewScript).
  */
-const reportedOffset = new Map(); // id -> { x, y } mesuré, prioritaire sur la valeur déclarée
+const reportedOffset = new Map(); // id -> measured { x, y }, takes precedence over the declared value
 
 function currentReportedOffset(provider) {
   if (reportedOffset.has(provider.id)) return reportedOffset.get(provider.id);
@@ -998,8 +998,8 @@ function checkLoadedView(provider, wv) {
   }
 }
 
-// URL de la vue courante pour ce fournisseur. Pas de compensation à l'envoi par URL : la carte
-// centre la position demandée sur sa zone de carte ; seul ce qu'elle RAPPORTE est corrigé.
+// URL of the current view for this provider. The map centers the requested position on its
+// map area; what it REPORTS is corrected separately.
 // Same view under an address never requested, for the sites that may ignore one already used
 function freshUrl(provider) {
   const url = providerUrl(provider);
@@ -1024,7 +1024,7 @@ function forgetSentAddress(provider, url) {
   if (parsed && !showsSentAddress(provider, parsed)) lastSentUrl.delete(provider.id);
 }
 
-// Position réellement affichée au centre du panneau, à partir de celle que la carte rapporte
+// Position really displayed at the center of the pane, from the one the map reports
 function correctReportedView(provider, parsed, url) {
   // Yandex shifts its address only once its sidebar is collapsed: until then, it is the one we asked for
   if (provider.urlCenterShiftPx && showsSentAddress(provider, parsed)) return parsed;
@@ -1033,14 +1033,14 @@ function correctReportedView(provider, parsed, url) {
   return { ...parsed, ...MultiMapGeo.shiftByPixels(parsed, x, y, parsed.zoom || state.zoom) };
 }
 
-// Calibrage à partir de ce que renvoie le script invité d'une carte
+// Calibration from what the guest script of a map returns
 function calibrateFromGuest(provider, info) {
-  // Mesure directe de l'écart (Bing : conteneur MapLibre vs panneau)
+  // Direct measurement of the offset (Bing: MapLibre container vs pane)
   if (Number.isFinite(info.offsetX) && Number.isFinite(info.offsetY)) {
     setReportedOffset(provider, info.offsetX, info.offsetY, 'map area measured');
     return;
   }
-  // Yandex : décalage de l'URL au repli du volet (URL avant / après)
+  // Yandex: offset of the URL when the sidebar is collapsed (URL before / after)
   if (!provider.urlCenterShiftPx) return;
   if (info.clicked === false && info.reason === 'already collapsed') {
     setReportedOffset(provider, 0, 0, 'sidebar already collapsed');
@@ -1111,7 +1111,7 @@ function applyGuestCustomizations(wv, provider) {
     }).catch(() => {});
   }
   if (Array.isArray(provider.consentSelectors) && provider.consentSelectors.length > 0) {
-    // Clique le premier bouton trouvé, toutes les 400 ms pendant 6 s au plus
+    // Clicks the first button found, every 400 ms for 6 s at most
     wv.executeJavaScript(`
       (function() {
         const selectors = ${JSON.stringify(provider.consentSelectors)};
@@ -1130,18 +1130,18 @@ function applyGuestCustomizations(wv, provider) {
 }
 
 /* --------------------------------------------------------------------------
-   Zoom décimal (F9) : seulement si TOUTES les cartes visibles savent l'afficher
+   Decimal zoom (F9): only if ALL visible maps can display it
    -------------------------------------------------------------------------- */
-// fractionalZoom peut dépendre de la couche (Google : décimal en Plan, entier en Satellite)
+// fractionalZoom can depend on the layer (Google: decimal in Map, integer in Satellite)
 function supportsFractionalZoom(provider) {
   return typeof provider.fractionalZoom === 'function'
     ? Boolean(provider.fractionalZoom(state.layer))
     : Boolean(provider.fractionalZoom);
 }
 
-// Si une carte visible n'affiche que des zooms entiers (Google en Satellite, OSM), toutes les cartes
-// s'alignent sur le zoom entier le plus proche, y compris la carte manipulée quand elle peut être
-// recalée sans rechargement : sinon elles montreraient des échelles différentes (rapport 2^0,3…).
+// If a visible map only displays integer zooms (Google in Satellite, OSM), all the maps
+// align on the nearest integer zoom, including the map being used when it can be
+// realigned without reload: otherwise they would show different scales (ratio of 2^0.3…).
 // Returns true when the common zoom has been rounded. The map in use is corrected only once it is left
 // alone: rounding it between two wheel notches or under a held button would undo the gesture.
 const SNAP_IDLE_MS = 1000;
@@ -1176,7 +1176,7 @@ function snapZoomIfNeeded(sourceProviderId = null) {
   state.zoom = rounded;
   updateCoordsUI();
 
-  // Recaler la carte manipulée, sans rechargement (chemin direct seulement)
+  // Realign the map being used, without reload (direct path only)
   const source = followedMaps().find((p) => p.id === leader);
   if (!source || !supportsFractionalZoom(source)) return true;
   const keepOwnZoom = () => {
@@ -1195,9 +1195,9 @@ function snapZoomIfNeeded(sourceProviderId = null) {
 
 /* --------------------------------------------------------------------------
    Calibrage distance → zoom (Google Satellite)
-   En Satellite, Google écrit une distance en mètres (« 691m », « 850a ») au lieu du zoom ; sa
-   conversion dépend de la taille du panneau. Sur l'écho d'une sync, le zoom affiché est connu
-   (celui qu'on a envoyé) : on en déduit la constante K pour cette unité et cette taille de panneau.
+   In Satellite, Google writes a distance in meters ("691m", "850a") instead of the zoom; its
+   conversion depends on the size of the pane. On the echo of a sync, the displayed zoom is known
+   (the one that was sent): it gives the constant K for this unit and this pane size.
    -------------------------------------------------------------------------- */
 // Measured: the constant is proportional to the pane height (356 px and 780 px give the same ratio),
 // so it is stored per pixel and survives a change of layout.
@@ -1220,7 +1220,7 @@ function currentAltitudeK(provider, url) {
 }
 
 function calibrateAltitude(provider, rawParsed, expected) {
-  // Seulement si l'écho est bien à la position envoyée (sinon ce n'est pas notre vue)
+  // Only if the echo really is at the position sent (otherwise it is not our view)
   const coordTol = Math.max(0.0005, 360 / Math.pow(2, expected.zoom + 5));
   if (Math.abs(rawParsed.lat - expected.lat) > coordTol
     || MultiMapGeo.lngDistance(rawParsed.lng, expected.lng) > coordTol) return null;
@@ -1234,17 +1234,17 @@ function calibrateAltitude(provider, rawParsed, expected) {
   // The constant is known from the pane height: a large correction means another zoom is displayed
   if (unit === 'm' && Math.abs(Math.log2(previous / K)) > 0.5) return null;
   altitudeK.set(provider.id, { ...current, [unit]: K / paneHeight(provider) });
-  const before = Math.log2(previous / K); // écart de zoom corrigé
+  const before = Math.log2(previous / K); // corrected zoom difference
   if (Math.abs(before) > 0.05) {
     logEvent(provider.id, 'ZOOM_CALIBRATION', `Distance → zoom conversion recalibrated ("${unit}"): corrected by ${before > 0 ? '+' : ''}${before.toFixed(2)} zoom.`);
   }
-  // Relecture avec la nouvelle constante : l'écho retombe exactement sur le zoom envoyé
+  // Read again with the new constant: the echo falls exactly on the zoom sent
   return { ...rawParsed, zoom: MultiMapGeo.clampZoom(Math.log2(K * Math.max(0.08, Math.cos(rawParsed.lat * Math.PI / 180)) / rawParsed.altitude)) };
 }
 
 /**
- * Point d'entrée unique des URL remontées par les webviews (événements + polling).
- * Déduplique : une même URL n'est traitée qu'une fois par fournisseur.
+ * Single entry point of the URLs reported by the webviews (events + polling).
+ * Deduplicates: a given URL is only handled once per provider.
  */
 const lastSeenUrl = new Map();
 function onGuestUrl(provider, url) {
@@ -1279,18 +1279,18 @@ function pollDirectView(provider, wv) {
 
 /* --------------------------------------------------------------------------
    Cadence de synchronisation (P1)
-   - Cartes « directes » (applyViewScript qui a fonctionné, ex. Bing) : suivies en direct,
-     au plus toutes les LIVE_SYNC_MS, sans rechargement.
-   - Autres cartes (rechargement complet) : une seule fois par geste, quand la source est
-     stable depuis SETTLE_MS et que le bouton est relâché. Si le relâchement n'arrive pas
-     (souris relâchée hors de la carte), repli après HELD_FALLBACK_MS de stabilité.
+   - "Direct" maps (applyViewScript that worked, e.g. Bing): followed live,
+       at most every LIVE_SYNC_MS, without reload.
+   - Other maps (full reload): only once per gesture, when the source has been
+       stable for SETTLE_MS and the button is released. If the release never comes
+       (mouse released outside the map), fallback after HELD_FALLBACK_MS of stability.
    -------------------------------------------------------------------------- */
 const SETTLE_MS = 300;
 const HELD_FALLBACK_MS = 1500;
 const LIVE_SYNC_MS = 100;
 
-const gestureActive = new Map(); // id -> bouton enfoncé dans cette carte
-const fastPathOk = new Map();    // id -> dernier résultat du chemin sans rechargement
+const gestureActive = new Map(); // id -> button held in this map
+const fastPathOk = new Map();    // id -> last result of the path without reload
 let syncDebounceTimer = null;
 let scheduledSyncSource = null;
 let liveSyncTimer = null;
@@ -1328,7 +1328,7 @@ function onGesturePhase(providerId, phase) {
     hideMirrorCursors();
   } else if (phase === 'up') {
     gestureActive.set(providerId, false);
-    // Fin du glisser : la sync complète n'attend plus que la stabilisation (inertie)
+    // End of the drag: the full sync only waits for the stabilization (inertia)
     if (scheduledSyncSource === providerId) scheduleSync(providerId);
   }
 }
@@ -1363,16 +1363,16 @@ function reportFastPath(provider, ok) {
     : `<strong>${provider.name}</strong>: map object not found in the page, falling back to reloads.`);
 }
 
-// 1. Ignorer pendant la phase de démarrage ou si la sync est désactivée
-// 2. Ignorer formellement tout changement venant d'un panneau masqué / en arrière-plan,
-//    ou d'un panneau désynchronisé par l'utilisateur (F3)
+// 1. Ignore during the startup phase or if the sync is off
+// 2. Strictly ignore any change coming from a hidden / background pane,
+//    or from a pane unsynced by the user (F3)
 function canReportView(provider) {
   return !isStartupGracePeriod && state.isSyncActive
     && isPaneVisible(provider.id) && !state.lockedPanes.has(provider.id);
 }
 
 /**
- * Traite le changement d'URL d'un fournisseur
+ * Handles the URL change of a provider
  */
 function handleUrlChange(sourceProvider, newUrl) {
   if (!canReportView(sourceProvider)) return;
@@ -1387,7 +1387,7 @@ function handleUrlChange(sourceProvider, newUrl) {
   if (known && rawParsed.altitude) {
     rawParsed = calibrateAltitude(sourceProvider, rawParsed, { ...known, zoom: MultiMapGeo.urlZoom(known.zoom) }) || rawParsed;
   }
-  // Position réellement affichée au centre (URL décalée chez certains sites, voir urlCenterShiftPx)
+  // Position really displayed at the center (shifted URL on some sites, see urlCenterShiftPx)
   handleReportedView(sourceProvider, correctReportedView(sourceProvider, rawParsed, newUrl));
 }
 
@@ -1395,8 +1395,8 @@ function handleUrlChange(sourceProvider, newUrl) {
 function handleReportedView(sourceProvider, parsed) {
   const pending = pendingSync.get(sourceProvider.id);
 
-  // 3. Carte en attente d'écho après une sync : l'écho attendu lève l'attente,
-  //    tout le reste (URL intermédiaires du rechargement) est ignoré.
+  // 3. Map waiting for an echo after a sync: the expected echo ends the wait,
+  //    everything else (intermediate URLs of the reload) is ignored.
   if (pending) {
     if (matchesExpectedView(parsed, pending.view)) {
       pendingSync.delete(sourceProvider.id);
@@ -1405,15 +1405,15 @@ function handleReportedView(sourceProvider, parsed) {
     return; // after the delay, realignIfNeeded sends the view again
   }
 
-  // 4. Seule la carte avec laquelle l'utilisateur a interagi en dernier pilote les autres.
-  //    Sans carte maître (démarrage, après une recherche ou un favori), AUCUNE carte ne pilote :
-  //    sinon les réajustements spontanés d'un site (volet replié, URL réécrite avec moins de
-  //    décimales) étaient pris pour des déplacements et propagés en boucle.
+  // 4. Only the map the user interacted with last drives the others.
+  //    Without a leading map (startup, after a search or a bookmark), NO map drives:
+  //    otherwise the spontaneous adjustments of a site (sidebar collapsed, URL rewritten with
+  //    fewer decimals) were taken for moves and propagated in a loop.
   if (!state.lastInteractedProvider || sourceProvider.id !== state.lastInteractedProvider) {
     return;
   }
 
-  // Calculer l'écart avec les coordonnées courantes
+  // Compute the difference with the current coordinates
   // in pixels: a degree of latitude covers more of them away from the equator
   const perPixel = MultiMapGeo.degreesPerPixel(state.zoom);
   const movedPx = Math.hypot(MultiMapGeo.lngDistance(state.lng, parsed.lng) / perPixel, // 180° meridian included
@@ -1426,8 +1426,8 @@ function handleReportedView(sourceProvider, parsed) {
 
   const moved = movedPx > 1 || zoomDiff > zoomThreshold;
 
-  // Bascule de couche depuis l'interface native d'une carte (ex : Satellite dans Bing, Apple, Yandex).
-  // Traitée même sans déplacement, mais seulement si l'URL porte explicitement le paramètre de couche.
+  // Layer switched from a map's own interface (e.g. Satellite in Bing, Apple, Yandex).
+  // Handled even without a move, but only if the URL explicitly carries the layer parameter.
   const layerChanged = Boolean(parsed.layer) && parsed.layerExplicit !== false && parsed.layer !== state.layer;
 
   if (moved || layerChanged) {
@@ -1446,23 +1446,23 @@ function handleReportedView(sourceProvider, parsed) {
 
     updateCoordsUI();
 
-    // Synchronisation des autres cartes : en direct pour les cartes directes, en fin de geste sinon
+    // Synchronization of the other maps: live for the direct ones, at the end of the gesture otherwise
     scheduleSync(sourceProvider.id);
   }
 }
 
 /**
- * Propage la position courante vers toutes les autres vues visibles.
- * Si onlyIds est fourni, ne cible que ces panneaux (resync au changement de disposition,
- * suivi en direct). options.live : sync intermédiaire pendant un geste (ni log ni toast).
- * options.force : appliquer même si la sync est en pause (bouton de couche global).
+ * Propagates the current position to all the other visible views.
+ * If onlyIds is given, only targets these panes (resync on layout change,
+ * live following). options.live: intermediate sync during a gesture (no log nor toast).
+ * options.force: apply even if the sync is paused (global layer button).
  */
 const lastOrder = new Map(); // id -> number of the last view sent to this map
 let orderCount = 0;
 function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {}) {
   if (!state.isSyncActive && !options.force) return;
 
-  // Zoom commun entier si une carte visible ne sait pas afficher de zoom décimal (fin de geste).
+  // Common integer zoom if a visible map cannot display a decimal zoom (end of gesture).
   // The common zoom has then changed: every map is concerned, even if the order was for some of them.
   if (!options.live && snapZoomIfNeeded(sourceProviderId) && onlyIds) {
     const wanted = onlyIds;
@@ -1472,14 +1472,14 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
   }
 
   const targetProviders = PROVIDERS.filter((p) =>
-    p.id !== sourceProviderId // Ne pas ré-impacter la carte source
-    && isPaneVisible(p.id) // Ne synchroniser QUE les panneaux actuellement visibles
+    p.id !== sourceProviderId // Do not apply it back to the source map
+    && isPaneVisible(p.id) // ONLY synchronize the panes currently visible
     && (!onlyIds || onlyIds.includes(p.id))
     && webviews.has(p.id)
-    && !state.lockedPanes.has(p.id) // F3 : panneau désynchronisé
+    && !state.lockedPanes.has(p.id) // F3: unsynced pane
   );
 
-  // La carte source est, par définition, déjà à la position courante
+  // The source map is, by definition, already at the current position
   // (its layer stays the one it shows: a layer change may be waiting for the end of its gesture)
   if (sourceProviderId) {
     const previous = lastAppliedView.get(sourceProviderId);
@@ -1496,7 +1496,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     const wv = webviews.get(p.id);
     const targetUrl = options.attempt ? freshUrl(p) : providerUrl(p);
     const previousView = lastAppliedView.get(p.id);
-    // F9 : zoom décimal conservé pour les cartes qui l'acceptent, entier sinon. During a gesture, the
+    // F9: decimal zoom kept for the maps that accept it, integer otherwise. During a gesture, the
     // maps that can follow it live do so without rounding.
     const sentZoom = options.live && supportsFractionalZoom(p) ? MultiMapGeo.urlZoomFine(state.zoom) : commonZoom();
     lastAppliedView.set(p.id, { ...snapshotView(), zoom: sentZoom });
@@ -1504,21 +1504,21 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     untouched.add(p.id);
     const order = ++orderCount;
     lastOrder.set(p.id, order);
-    markPending(p.id, sentZoom, options.attempt); // les URL de cette carte sont ignorées jusqu'à l'écho attendu
+    markPending(p.id, sentZoom, options.attempt); // the URLs of this map are ignored until the expected echo
 
-    // Un changement de couche passe toujours par l'URL (les API in-page ne gèrent que centre/zoom, B4)
+    // A layer change always goes through the URL (the in-page APIs only handle center/zoom, B4)
     // The layer may also have been changed on the site itself while the map was not followed
     const shown = shownView(p);
     const layerChanged = !previousView || previousView.layer !== state.layer
       || Boolean(shown && shown.layerExplicit && shown.layer !== state.layer);
 
-    // Site qui mémorise la couche dans son stockage (Google) : le preload le purge avant un retour
-    // en Plan (les messages IPC sont traités dans l'ordre, donc avant la navigation ci-dessous).
+    // Site that remembers the layer in its storage (Google): the preload clears it before going back
+    // to Map (IPC messages are handled in order, so before the navigation below).
     if (p.resetStorageOnLayerChange && layerChanged) {
       try { wv.send('set-layer', state.layer); } catch (e) {}
     }
 
-    // P1 : chemin sans rechargement si le fournisseur en propose un, repli sur l'URL sinon
+    // P1: path without reload if the provider has one, URL fallback otherwise
     // A page being replaced would run the script and then disappear: use the URL
     const script = !layerChanged && !navigating.has(p.id) && !isPageComing(wv) && typeof p.applyViewScript === 'function'
       ? p.applyViewScript({ lat: state.lat, lng: state.lng, zoom: sentZoom })
@@ -1531,8 +1531,8 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     } else {
       // executeJavaScript throws, instead of rejecting, while the webview is not ready
       new Promise((resolve) => resolve(wv.executeJavaScript(script))).then((result) => {
-        // Le script renvoie true / false, ou { ok, offsetX, offsetY } quand il mesure l'écart entre
-        // le centre de sa zone de carte et celui du panneau (Bing)
+        // The script returns true / false, or { ok, offsetX, offsetY } when it measures the offset between
+        // the center of its map area and the center of the pane (Bing)
         const handled = result === true || Boolean(result && result.ok);
         if (handled && result && Number.isFinite(result.offsetX) && Number.isFinite(result.offsetY)) {
           setReportedOffset(p, result.offsetX, result.offsetY, 'map area measured');
@@ -1552,7 +1552,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
   }
 }
 
-// Navigation d'une webview vers une URL : via le preload invité, avec repli sur loadURL
+// Navigation of a webview to a URL: through the guest preload, with loadURL as a fallback
 // Orders sent in quick succession are merged, the last one wins: a request cancelled by the next one
 // can leave its URL unanswered for a long time, and the map stuck when it is asked for again (Google).
 const NAVIGATION_MERGE_MS = 40;
@@ -1627,8 +1627,8 @@ function setGlobalLayer(newLayer, triggerSync = true) {
   logEvent('sync', 'LAYER_SWITCH', `All maps switched to <span class="highlight">${newLayer === 'satellite' ? 'SATELLITE' : 'MAP'}</span>`);
 
   if (triggerSync) {
-    // Même chemin qu'une sync de position : synchronizeViews voit que la couche diffère de la
-    // dernière vue appliquée et passe par l'URL. Les panneaux masqués seront mis à jour quand ils
+    // Same path as a position sync: synchronizeViews sees that the layer differs from the
+    // last view applied and goes through the URL. Hidden panes will be updated when they
     // redeviendront visibles (B3).
     synchronizeViews(null, null, { force: true });
     showToast(`${newLayer === 'satellite' ? 'Satellite' : 'Map'} mode on`);
@@ -1642,12 +1642,12 @@ function switchActiveTab(tabId) {
   state.activeTabId = tabId;
   logEvent('system', 'TAB_SELECT', `Showing tab <strong>${tabId.toUpperCase()}</strong>`);
 
-  // Mise à jour de la barre d'onglets
+  // Update the tab bar
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.id === tabId);
   });
 
-  // Si l'utilisateur clique sur un onglet précis, on bascule en mode vue unique pour afficher ce service
+  // If the user clicks a specific tab, switch to single view to show this service
   if (state.currentLayout !== 'single') {
     setLayout('single');
   } else {
@@ -1659,10 +1659,10 @@ function setLayout(layoutMode) {
   state.currentLayout = layoutMode;
   logEvent('system', 'LAYOUT_CHANGE', `Layout changed: <strong>${layoutMode.toUpperCase()}</strong>`);
 
-  // Mise à jour de la classe CSS du conteneur (en conservant l'état du réticule)
+  // Update the CSS class of the container (keeping the state of the crosshair)
   elements.viewsContainer.className = `views-container layout-${layoutMode}${state.crosshairVisible ? ' show-crosshair' : ''}`;
 
-  // Mise à jour des boutons de layout
+  // Update the layout buttons
   document.querySelectorAll('.layout-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.layout === layoutMode);
   });
@@ -1679,7 +1679,7 @@ function updatePanesVisibility() {
       pane.classList.toggle('hidden-pane', pane.dataset.providerId !== state.activeTabId);
     });
   } else {
-    // Duo ou grille : les cartes choisies, dans l'ordre de leurs emplacements (F2, F4)
+    // Duo or grid: the chosen maps, in the order of their slots (F2, F4)
     const slots = currentSlotKind() === 'duo' ? state.duoPanes : state.gridPanes;
     allPanes.forEach((pane) => {
       const slot = slots.indexOf(pane.dataset.providerId);
@@ -1691,7 +1691,7 @@ function updatePanesVisibility() {
     allPanes.forEach((pane) => { pane.style.order = ''; });
   }
 
-  // B3 : les panneaux qui redeviennent visibles peuvent afficher une position périmée
+  // B3: the panes that become visible again may show an outdated position
   const stale = allPanes
     .map((p) => p.dataset.providerId)
     .filter((id) => wasHidden.has(id) && isPaneVisible(id) && webviews.has(id));
@@ -1706,11 +1706,11 @@ function updateLayoutUI() {
 }
 
 /* ==========================================================================
-   RECHERCHE UNIVERSELLE & GÉOCODAGE (NOMINATIM OSM)
+   UNIVERSAL SEARCH AND GEOCODING (NOMINATIM OSM)
    ========================================================================== */
 let searchDebounce = null;
-let searchResults = [];        // suggestions affichées
-let searchHighlight = -1;      // suggestion sélectionnée au clavier (F6)
+let searchResults = [];        // displayed suggestions
+let searchHighlight = -1;      // suggestion selected with the keyboard (F6)
 let skipNextEnterKeyup = false;
 
 const NAV_KEYS = ['ArrowDown', 'ArrowUp', 'Escape', 'Tab'];
@@ -1724,7 +1724,7 @@ function closeSearchDropdown() {
   searchHighlight = -1;
 }
 
-// Navigation clavier dans les suggestions : ↑ ↓ pour choisir, Entrée pour valider, Échap pour fermer
+// Keyboard navigation in the suggestions: ↑ ↓ to choose, Enter to confirm, Esc to close
 function handleSearchKeydown(e) {
   if (!isSearchDropdownOpen()) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1821,8 +1821,8 @@ async function geocode(query, limit) {
   return window.multimap.geocode(query, limit);
 }
 
-// Une seule requête de suggestions à la fois : Nominatim est limité à 1 requête/s (file côté
-// processus principal) ; pendant l'attente, seule la dernière saisie est conservée.
+// Only one suggestion request at a time: Nominatim is limited to 1 request/s (queue in the
+// main process); while waiting, only the last input is kept.
 let suggestInFlight = false;
 let suggestPendingQuery = null;
 async function requestSuggestions(query) {
@@ -1834,7 +1834,7 @@ async function requestSuggestions(query) {
   elements.searchSpinner.classList.remove('hidden');
   try {
     const results = await geocode(query, 5);
-    // Ignorer une réponse devenue obsolète (le champ a changé entre-temps)
+    // Ignore a response that has become obsolete (the field has changed in the meantime)
     if (elements.globalSearchInput.value.trim() === query) renderSearchResults(results);
   } catch (err) {
     console.error('[MultiMap] Search error:', err);
@@ -1917,7 +1917,7 @@ function renderSearchResults(results) {
 function jumpToCoordinates(lat, lng, zoom = 16) {
   Object.assign(state, MultiMapGeo.normalizeView({ lat, lng, zoom }));
   realignments.clear();
-  state.lastInteractedProvider = null; // Réinitialise la carte maîtresse lors d'un saut global
+  state.lastInteractedProvider = null; // Reset the leading map on a global jump
   updateCoordsUI();
   synchronizeViews(null);
 }
@@ -1953,7 +1953,7 @@ function renderBookmarksList() {
     const item = document.createElement('div');
     item.className = 'bookmark-item';
 
-    // textContent uniquement : les noms sont saisis par l'utilisateur
+    // textContent only: the names are typed by the user
     const icon = document.createElement('span');
     icon.textContent = '📌';
     const name = document.createElement('span');
@@ -1994,7 +1994,7 @@ function renderBookmarksList() {
   });
 }
 
-// Renommage inline : Entrée ou perte du focus valide, Échap annule
+// Inline rename: Enter or losing the focus confirms, Esc cancels
 function startBookmarkRename(item, nameSpan, index) {
   const input = document.createElement('input');
   input.className = 'bookmark-name-input';
@@ -2054,7 +2054,7 @@ function importBookmarksFromFile(file) {
       showToast('Unreadable file: GeoJSON expected');
       return;
     }
-    // Pas de doublon (même nom au même endroit)
+    // No duplicates (same name at the same place)
     const isDuplicate = (n) => bookmarks.some((b) => b.name === n.name
       && Math.abs(b.lat - n.lat) < 1e-6 && Math.abs(b.lng - n.lng) < 1e-6);
     const added = imported.filter((n) => !isDuplicate(n));
@@ -2070,7 +2070,7 @@ function importBookmarksFromFile(file) {
   reader.readAsText(file);
 }
 
-/* ---------- F7 : formats de copie des coordonnées ---------- */
+/* ---------- F7: copy formats of the coordinates ---------- */
 function toggleCoordsMenu() {
   const menu = elements.coordsMenu;
   if (!menu.classList.contains('hidden')) {
@@ -2102,7 +2102,7 @@ function toggleCoordsMenu() {
   menu.classList.remove('hidden');
 }
 
-/* ---------- F1 : mémorisation de la session ---------- */
+/* ---------- F1: session remembered ---------- */
 const SESSION_KEY = 'multimap_session';
 const LAYOUTS = ['single', 'split-v', 'split-h', 'grid-4'];
 
@@ -2139,7 +2139,7 @@ function saveSession() {
   } catch (e) {}
 }
 
-// Reporte dans l'interface l'état restauré (couche, sync, réticule)
+// Shows the restored state in the interface (layer, sync, crosshair)
 function applyRestoredStateToUI() {
   elements.btnLayerSatellite.classList.toggle('active', state.layer === 'satellite');
   elements.btnLayerMap.classList.toggle('active', state.layer !== 'satellite');
@@ -2161,7 +2161,7 @@ function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// window.prompt() n'existe pas dans Electron : saisie inline dans le dropdown (B2)
+// window.prompt() does not exist in Electron: inline input in the dropdown (B2)
 function showBookmarkForm() {
   elements.bookmarkAddForm.classList.remove('hidden');
   elements.bookmarkNameInput.value = `Position ${state.lat.toFixed(3)}, ${state.lng.toFixed(3)}`;
@@ -2200,7 +2200,7 @@ function updateCoordsUI() {
   scheduleFires();
 }
 
-// Zoom affiché : entier si possible, sinon au dixième (16 / 16.5)
+// Displayed zoom: integer if possible, otherwise one decimal (16 / 16.5)
 function formatZoom(zoom) {
   return String(MultiMapGeo.urlZoomFine(zoom));
 }
@@ -2226,7 +2226,7 @@ function showToast(message) {
 }
 
 /* ==========================================================================
-   ÉCOUTEURS D'ÉVÉNEMENTS GÉNÉRAUX
+   GENERAL EVENT LISTENERS
    ========================================================================== */
 function toggleSync() {
   state.isSyncActive = !state.isSyncActive;
@@ -2243,7 +2243,7 @@ function setupEventListeners() {
   elements.btnLayerMap.addEventListener('click', () => setGlobalLayer('map', true));
   elements.btnLayerSatellite.addEventListener('click', () => setGlobalLayer('satellite', true));
 
-  // Bascule du statut de synchronisation
+  // Toggle the synchronization status
   elements.btnToggleSync.addEventListener('click', toggleSync);
 
   // Curseur miroir (F8)
@@ -2262,7 +2262,7 @@ function setupEventListeners() {
     showToast(state.mapOnly ? 'Map only: site interfaces hidden' : 'Site interfaces shown');
   });
 
-  // Réticule central
+  // Central crosshair
   elements.btnToggleCrosshair.addEventListener('click', () => {
     state.crosshairVisible = !state.crosshairVisible;
     elements.viewsContainer.classList.toggle('show-crosshair', state.crosshairVisible);
@@ -2270,7 +2270,7 @@ function setupEventListeners() {
     logEvent('system', 'CROSSHAIR', `Crosshair: ${state.crosshairVisible ? 'ON' : 'OFF'}`);
   });
 
-  // Copie des coordonnées
+  // Copy the coordinates
   elements.coordsPill.addEventListener('click', copyCoordsToClipboard);
   elements.coordsPill.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -2297,7 +2297,7 @@ function setupEventListeners() {
   elements.globalSearchInput.addEventListener('keyup', handleSearchInput);
   elements.globalSearchInput.addEventListener('keydown', handleSearchKeydown);
 
-  // Fermer la recherche et les favoris lors d'un clic en dehors
+  // Close the search and the bookmarks on a click outside
   document.addEventListener('click', (e) => {
     if (!elements.searchResultsDropdown.contains(e.target) && e.target !== elements.globalSearchInput) {
       elements.searchResultsDropdown.classList.add('hidden');
@@ -2356,16 +2356,16 @@ function setupEventListeners() {
     refreshLogsView();
   });
 
-  // Sélecteurs de layout
+  // Layout selectors
   document.querySelectorAll('.layout-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       setLayout(btn.dataset.layout);
     });
   });
 
-  // Raccourcis clavier : interceptés par le processus principal (before-input-event) pour
-  // fonctionner aussi quand le focus est dans une carte (B8).
-  //   Ctrl+K recherche · Ctrl+L logs · Ctrl+1..4 carte n · F11 plein écran · Échap quitte · F12 DevTools
+  // Keyboard shortcuts: intercepted by the main process (before-input-event) to
+  // work even when a map has the focus (B8).
+  //   Ctrl+K search · Ctrl+L logs · Ctrl+1..4 map n · F11 full screen · Esc exits · F12 DevTools
   if (window.multimap && window.multimap.onShortcut) {
     window.multimap.onShortcut(handleShortcut);
     window.multimap.onFullScreenChanged((isFullScreen) => {
@@ -2386,5 +2386,5 @@ function handleShortcut(name) {
   }
 }
 
-// Lancement au chargement du DOM
+// Start when the DOM is loaded
 document.addEventListener('DOMContentLoaded', init);

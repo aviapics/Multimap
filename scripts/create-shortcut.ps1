@@ -1,6 +1,6 @@
-﻿# MultiMap Desktop — création d'un raccourci sur le Bureau (F10)
-# Lance l'application sans passer par « npm start ». À exécuter via : npm run shortcut
-# Option : -Cpu pour un raccourci qui lance l'app SANS accélération matérielle (secours si le GPU pose problème).
+﻿# MultiMap Desktop: creates a shortcut on the desktop (F10)
+# Starts the app without going through "npm start". Run it with: npm run shortcut
+# Option: -Cpu for a shortcut that starts the app WITHOUT hardware acceleration (fallback for GPU problems).
 
 param([switch]$Cpu)
 
@@ -12,7 +12,7 @@ if (-not (Test-Path $electronExe)) {
     Write-Error "Electron not found ($electronExe). Run first: npm install"
 }
 
-# Icône Windows (.ico) générée à partir de src\icon.png, si elle n'existe pas encore
+# Windows icon (.ico) generated from src\icon.png, if it does not exist yet
 $pngPath = Join-Path $projectDir 'src\icon.png'
 $icoPath = Join-Path $projectDir 'src\icon.ico'
 if (-not (Test-Path $icoPath) -and (Test-Path $pngPath)) {

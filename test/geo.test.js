@@ -2,50 +2,50 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const Geo = require('../src/geo.js');
 
-test('clampLat borne à ±85.0511', () => {
+test('clampLat bounds to ±85.0511', () => {
   assert.equal(Geo.clampLat(89), 85.0511);
   assert.equal(Geo.clampLat(-90), -85.0511);
   assert.equal(Geo.clampLat(48.8584), 48.8584);
 });
 
-test('wrapLng ramène dans [-180, 180)', () => {
+test('wrapLng brings back into [-180, 180)', () => {
   assert.equal(Geo.wrapLng(190), -170);
   assert.equal(Geo.wrapLng(-190), 170);
   assert.equal(Geo.wrapLng(180), -180);
   assert.equal(Geo.wrapLng(2.2945), 2.2945);
 });
 
-test('clampZoom : bornes [2, 20] et arrondi au dixième', () => {
+test('clampZoom: bounds [2, 20] and rounding to one decimal', () => {
   assert.equal(Geo.clampZoom(25), 20);
   assert.equal(Geo.clampZoom(0.5), 2);
   assert.equal(Geo.clampZoom(16.54), 16.5);
 });
 
-test('urlZoom : entier borné', () => {
+test('urlZoom: bounded integer', () => {
   assert.equal(Geo.urlZoom(16.5), 17);
   assert.equal(Geo.urlZoom(1), 2);
   assert.equal(Geo.urlZoom(22), 20);
 });
 
-test('normalizeView : zoom absent ou invalide → défaut', () => {
+test('normalizeView: missing or invalid zoom → default', () => {
   assert.deepEqual(Geo.normalizeView({ lat: 10, lng: 370, zoom: undefined }, 12), { lat: 10, lng: 10, zoom: 12 });
   assert.deepEqual(Geo.normalizeView({ lat: 10, lng: 0, zoom: NaN }), { lat: 10, lng: 0, zoom: 16 });
 });
 
-test('lngDistance : plus court chemin, méridien 180° compris', () => {
+test('lngDistance: shortest way, 180° meridian included', () => {
   assert.equal(Geo.lngDistance(179, -179), 2);
   assert.equal(Geo.lngDistance(10, 20), 10);
   assert.equal(Geo.lngDistance(-170, 170), 20);
 });
 
-test('formatDMS : Tour Eiffel, hémisphères et arrondis', () => {
+test('formatDMS: Eiffel Tower, hemispheres and rounding', () => {
   assert.equal(Geo.formatDMS(48.8584, 2.2945), `48°51'30.2"N 2°17'40.2"E`);
   assert.equal(Geo.formatDMS(-33.856784, -73.9855), `33°51'24.4"S 73°59'07.8"W`);
-  // 59,99 s doit basculer sur la minute suivante, pas afficher 60.0"
+  // 59.99 s must roll over to the next minute, not show 60.0"
   assert.equal(Geo.formatDMS(10.9999999, 0), `11°00'00.0"N 0°00'00.0"E`);
 });
 
-test('COPY_FORMATS : décimal, liens et URI geo', () => {
+test('COPY_FORMATS: decimal, links and geo URI', () => {
   const v = { lat: 48.8584, lng: 2.2945, zoom: 16.4 };
   const out = Object.fromEntries(Geo.COPY_FORMATS.map((f) => [f.id, f.format(v)]));
   assert.equal(out.dd, '48.858400, 2.294500');
@@ -54,7 +54,7 @@ test('COPY_FORMATS : décimal, liens et URI geo', () => {
   assert.equal(out.geo, 'geo:48.858400,2.294500');
 });
 
-test('GeoJSON : aller-retour des repères', () => {
+test('GeoJSON: bookmarks round trip', () => {
   const bookmarks = [
     { name: 'Tour Eiffel', lat: 48.8584, lng: 2.2945, zoom: 16 },
     { name: 'Sydney', lat: -33.856784, lng: 151.215297, zoom: 12 }
@@ -65,7 +65,7 @@ test('GeoJSON : aller-retour des repères', () => {
   assert.deepEqual(Geo.geoJSONToBookmarks(JSON.parse(JSON.stringify(geojson))), bookmarks);
 });
 
-test('GeoJSON : import tolérant (Feature isolée, title, zoom absent) et filtrage', () => {
+test('GeoJSON: tolerant import (single Feature, title, missing zoom) and filtering', () => {
   const single = { type: 'Feature', geometry: { type: 'Point', coordinates: [2.35, 48.85] }, properties: { title: '  Paris  ' } };
   assert.deepEqual(Geo.geoJSONToBookmarks(single), [{ name: 'Paris', lat: 48.85, lng: 2.35, zoom: 16 }]);
 
@@ -87,29 +87,29 @@ test('GeoJSON : import tolérant (Feature isolée, title, zoom absent) et filtra
   assert.deepEqual(Geo.geoJSONToBookmarks(null), []);
 });
 
-test('pixels ↔ degrés : mesures réelles du décalage du volet Yandex (210 px)', () => {
-  // Valeurs relevées dans le journal de l'app (URL avant / après repli du volet)
+test('pixels ↔ degrees: real measurements of the Yandex sidebar offset (210 px)', () => {
+  // Values taken from the log of the app (URL before / after the sidebar is collapsed)
   assert.equal(Math.round(Geo.lngDeltaInPixels(2.279717, 2.288729, 15)), 210);
   assert.equal(Math.round(Geo.lngDeltaInPixels(31.1342, 31.138706, 16)), 210);
 });
 
-test('shiftLngByPixels : compensation puis décalage du site = position demandée', () => {
-  const sent = Geo.shiftLngByPixels(2.279717, -210, 15); // envoyé à Yandex
-  const shown = Geo.shiftLngByPixels(sent, 210, 15);     // après repli du volet
+test('shiftLngByPixels: compensation then offset of the site = requested position', () => {
+  const sent = Geo.shiftLngByPixels(2.279717, -210, 15); // sent to Yandex
+  const shown = Geo.shiftLngByPixels(sent, 210, 15);     // after the sidebar is collapsed
   assert.ok(Math.abs(shown - 2.279717) < 1e-9);
-  // franchissement du méridien 180°
-  // 1000 px à zoom 10 = 1,373° : 179,999° + 1,373° = 181,372° → −178,628°
+  // crossing the 180° meridian
+  // 1000 px at zoom 10 = 1.373°: 179.999° + 1.373° = 181.372° → −178.628°
   assert.ok(Math.abs(Geo.shiftLngByPixels(179.999, 1000, 10) - (-178.627709)) < 1e-5);
 });
 
-test('shiftByPixels : Mercator réversible, vers le haut = vers le nord', () => {
+test('shiftByPixels: reversible Mercator, up = north', () => {
   const start = { lat: 36.006407, lng: -112.297904 };
   const up = Geo.shiftByPixels(start, 0, -40, 16);
   assert.ok(up.lat > start.lat);
   const back = Geo.shiftByPixels(up, 0, 40, 16);
   assert.ok(Math.abs(back.lat - start.lat) < 1e-9);
   assert.ok(Math.abs(back.lng - start.lng) < 1e-9);
-  // Horizontal : identique à shiftLngByPixels
+  // Horizontally: same as shiftLngByPixels
   assert.ok(Math.abs(Geo.shiftByPixels(start, -210, 0, 15).lng - Geo.shiftLngByPixels(start.lng, -210, 15)) < 1e-12);
 });
 
