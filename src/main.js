@@ -131,7 +131,8 @@ function matchShortcut(input) {
   const ctrl = input.control || input.meta;
   const key = String(input.key || '');
 
-  if (key === 'F11') return 'toggle-fullscreen';
+  // Holding the key down must not switch back and forth
+  if (key === 'F11') return input.isAutoRepeat ? null : 'toggle-fullscreen';
   if (key === 'F12') return 'toggle-devtools';
   if (key === 'Escape' && mainWindow && mainWindow.isFullScreen()) return 'exit-fullscreen';
   if (ctrl && !input.alt && !input.shift) {

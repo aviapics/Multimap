@@ -77,6 +77,7 @@ describe('Shortcuts', () => {
     assert.equal(press('8', { control: true }), 'tab-8');
     assert.equal(press('F11'), 'toggle-fullscreen');
     assert.equal(press('F12'), 'toggle-devtools');
+    assert.equal(press('F11', { isAutoRepeat: true }), null, 'key held down');
   });
 
   test('plain typing and other combinations are left to the maps', () => {
@@ -84,6 +85,33 @@ describe('Shortcuts', () => {
     assert.equal(press('k', { control: true, shift: true }), null);
     assert.equal(press('Escape'), null);
     assert.equal(ctx.matchShortcut({ type: 'keyUp', key: 'F11' }), null);
+  });
+});
+
+describe('Full screen', () => {
+  test('F11 switches on and off, Esc only leaves', () => {
+    const { ctx, run } = loadMain();
+    const sent = [];
+    let full = false;
+    ctx.__window = {
+      isFullScreen: () => full, setFullScreen: (value) => { full = value; },
+      webContents: { send: (channel, value) => sent.push([channel, value]) }
+    };
+    run('mainWindow = __window');
+    const press = (key) => {
+      const name = ctx.matchShortcut({ type: 'keyDown', key });
+      if (name) ctx.handleShortcut(name, null);
+    };
+    press('Escape');
+    assert.deepEqual(sent, []);
+    press('F11');
+    assert.equal(full, true);
+    press('F11');
+    assert.equal(full, false);
+    press('F11');
+    press('Escape');
+    assert.equal(full, false);
+    assert.deepEqual(sent, [true, false, true, false].map((value) => ['fullscreen-changed', value]));
   });
 });
 

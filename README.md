@@ -107,7 +107,7 @@ Shortcuts work even when a map has the focus.
 | `Ctrl+K` | Search |
 | `Ctrl+L` | Event console |
 | `Ctrl+1` … `Ctrl+8` | Show Google, Bing, Apple, Yandex, OpenStreetMap, IGN, Esri or Sentinel-2 alone |
-| `F11` / `Esc` | Enter / leave full screen |
+| `F11` | Full screen on / off: only the chosen maps, each with the name of its service (`Esc` also leaves it) |
 | `F12` | Developer tools of the focused map, or of the interface |
 
 In the search results, use `↑` `↓` `Enter` `Esc`.

@@ -256,6 +256,59 @@ async function checkHeader() {
 }
 
 // Fires are drawn on the four maps, and only where the app knows the position
+// The event of the main process, without really going full screen: the test window must stay hidden
+async function checkFullScreen() {
+  const look = () => host(`(() => {
+    const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight; };
+    const panes = [...document.querySelectorAll('.map-pane')].filter(shown);
+    const area = panes.map((p) => p.querySelector('webview').getBoundingClientRect()).reduce((n, r) => n + r.width * r.height, 0);
+    return {
+      names: panes.map((p) => [...p.querySelectorAll('.pane-name')].filter(shown).map((e) => e.textContent).join()),
+      expected: panes.map((p) => PROVIDERS.filter((x) => x.id === p.dataset.providerId).map((x) => x.icon + ' ' + x.name).join()),
+      bars: [...document.querySelectorAll('.app-header, .sub-bar, .pane-toolbar, .logs-drawer')].filter(shown).map((e) => e.className),
+      covered: area / (innerWidth * innerHeight)
+    };
+  })()`);
+  const toggle = (value) => getWindow().webContents.send('fullscreen-changed', value);
+  await host("setLayout('grid-4'); toggleLogsDrawer()");
+  const view = await expectedView();
+  for (const [layout, count] of [['grid-4', 4], ['split-v', 2], ['split-h', 2], ['single', 1]]) {
+    await host(`setLayout('${layout}')`);
+    toggle(true);
+    await sleep(1500);
+    const seen = await look();
+    record('fullscreen', layout, 'names', seen.names.length === count && seen.names.every((n, i) => n && n === seen.expected[i]), seen.names.join(' | '));
+    record('fullscreen', layout, 'maps only', seen.bars.length === 0 && seen.covered > 0.98, `${seen.bars.join(', ')} ${(seen.covered * 100).toFixed(1)}% of the window`);
+    if (layout === 'grid-4') {
+      fs.writeFileSync(path.join(OUTPUT, 'fullscreen.png'), (await getWindow().webContents.capturePage()).toPNG());
+      for (const id of await host('state.gridPanes')) {
+        await checkAligned('fullscreen', id, 12000);
+        const label = await host(`(() => {
+          const r = document.querySelector('#pane-${id} .pane-name').getBoundingClientRect();
+          const w = document.querySelector('#pane-${id} webview').getBoundingClientRect();
+          return { left: r.left - w.left, top: r.top - w.top, right: r.right - w.left, bottom: r.bottom - w.top };
+        })()`);
+        const covered = await (await guest(id)).executeJavaScript(`[...document.querySelectorAll('a, button, span, div')]
+          .filter((e) => e.children.length === 0 && /©|terms|privacy|legal|conditions|confidentialit|mentions l/i.test(e.textContent)
+            && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+          .filter((e) => { const r = e.getBoundingClientRect();
+            // Apple moves its links up and down with its panel: only the horizontal position is stable
+            return r.width && r.left < ${label.right} && r.right > ${label.left}
+              && (${id === 'apple'} || (r.top < ${label.bottom} && r.bottom > ${label.top})); })
+          .map((e) => e.textContent.trim().slice(0, 30))`);
+        record('fullscreen', id, 'notice not covered', covered.length === 0, covered.join(' | '));
+      }
+    }
+    toggle(false);
+    await sleep(500);
+    const back = await look();
+    record('fullscreen', layout, 'left', back.bars.length > 0 && back.names.every((n) => !n));
+  }
+  await host("setLayout('grid-4'); toggleLogsDrawer()");
+  for (const id of await host('state.gridPanes')) await checkAligned('fullscreen>left', id, 12000);
+  record('fullscreen', 'app', 'view kept', compare(await expectedView(), view).ok);
+}
+
 async function checkFires() {
   const drawn = () => host(`state.gridPanes.map((id) => {
     const overlay = document.querySelector('#pane-' + id + ' .fires-overlay');
@@ -317,6 +370,7 @@ async function run() {
     await checkHeader();
     await showGrid(GRIDS[0]);
     await checkFires();
+    await checkFullScreen();
   }
   await showGrid(GRIDS[0]);
   await host("jumpToCoordinates(48.8584, 2.2945, 16)");

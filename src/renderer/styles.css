@@ -1134,11 +1134,38 @@ webview {
 
 
 /* ==========================================================================
-   Full screen (F11): bars hidden, maps on the whole surface
+   Full screen (F11): only the chosen maps, on the whole surface, with their names
    ========================================================================== */
 .app-container.is-fullscreen .app-header,
-.app-container.is-fullscreen .sub-bar {
+.app-container.is-fullscreen .sub-bar,
+.app-container.is-fullscreen .pane-toolbar,
+.app-container.is-fullscreen .logs-drawer {
   display: none;
+}
+
+.pane-name {
+  display: none;
+  position: absolute;
+  top: 8px;
+  left: 8px; /* the corner that no site uses for its copyright notice */
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  background: rgba(10, 14, 23, 0.8);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none; /* the map below stays usable */
+  z-index: 160;
+}
+
+.app-container.is-fullscreen .pane-name {
+  display: block;
+}
+
+.app-container.is-fullscreen .fires-credit {
+  top: 42px; /* below the name */
+  left: 8px;
 }
 
 /* ==========================================================================

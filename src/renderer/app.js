@@ -689,6 +689,12 @@ function buildPanes() {
     const mirror = document.createElement('div');
     mirror.className = 'mirror-cursor hidden';
     webviewWrapper.appendChild(mirror);
+
+    // Name of the service, shown in full screen, where the pane toolbars are hidden
+    const name = document.createElement('div');
+    name.className = 'pane-name';
+    name.textContent = `${p.icon} ${p.name}`;
+    webviewWrapper.appendChild(name);
     pane.appendChild(toolbar);
     pane.appendChild(webviewWrapper);
     elements.viewsContainer.appendChild(pane);
@@ -2217,6 +2223,7 @@ function copyCoordsToClipboard() {
 
 let toastTimer = null;
 function showToast(message) {
+  if (isFullScreenView) return;
   elements.toastMessage.textContent = message;
   elements.syncToast.classList.remove('hidden');
   clearTimeout(toastTimer);
@@ -2368,13 +2375,23 @@ function setupEventListeners() {
   //   Ctrl+K search · Ctrl+L logs · Ctrl+1..4 map n · F11 full screen · Esc exits · F12 DevTools
   if (window.multimap && window.multimap.onShortcut) {
     window.multimap.onShortcut(handleShortcut);
-    window.multimap.onFullScreenChanged((isFullScreen) => {
-      document.getElementById('app').classList.toggle('is-fullscreen', isFullScreen);
-    });
+    window.multimap.onFullScreenChanged(setFullScreenView);
   }
 }
 
+// Full screen: the chosen maps and their names, nothing else
+let isFullScreenView = false;
+function setFullScreenView(enabled) {
+  if (enabled === isFullScreenView) return;
+  isFullScreenView = false;
+  if (enabled) showToast('Full screen: press F11 or Esc to leave');
+  isFullScreenView = enabled; // no more messages over the maps from here on
+  document.getElementById('app').classList.toggle('is-fullscreen', enabled);
+}
+
 function handleShortcut(name) {
+  // The search bar and the console are hidden in full screen
+  if (isFullScreenView && !name.startsWith('tab-')) return;
   if (name === 'focus-search') {
     elements.globalSearchInput.focus();
     elements.globalSearchInput.select();

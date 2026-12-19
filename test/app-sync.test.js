@@ -286,3 +286,26 @@ test('escapeHtml neutralizes markup', () => {
   const out = createApp().run(`escapeHtml('<img src=x onerror="a()">&')`);
   assert.ok(!/[<>"]/.test(out), out);
 });
+
+describe('Full screen', () => {
+  test('only the maps are left: the hidden console cannot be toggled', () => {
+    const app = createApp();
+    const { run, toasts } = app;
+    run(`
+      __classes = {}; __logs = 0;
+      document.getElementById = () => ({ classList: { toggle: (c, on) => { __classes[c] = on; } } });
+      toggleLogsDrawer = () => { __logs++; };
+      switchActiveTab = (id) => { __tab = id; };
+    `);
+    run('setFullScreenView(true)');
+    assert.equal(run("__classes['is-fullscreen']"), true);
+    assert.match(toasts.at(-1), /F11 or Esc/);
+    run("handleShortcut('toggle-logs'); handleShortcut('tab-2')");
+    assert.equal(run('__logs'), 0);
+    assert.equal(run('__tab'), 'bing', 'the map can still be changed');
+    run('setFullScreenView(false)');
+    assert.equal(run("__classes['is-fullscreen']"), false);
+    run("handleShortcut('toggle-logs')");
+    assert.equal(run('__logs'), 1);
+  });
+});
