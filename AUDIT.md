@@ -26,8 +26,24 @@
 | 2026-11-15 | Sentinel-2 cloudless (EOX, 2025 edition) as worldwide satellite imagery; Google Satellite: distance to zoom calibration, and all maps aligned on an integer zoom when a visible map does not support decimals | `3414783` |
 | 2026-12-19 | Coordinate search: DMS, decimal minutes, hemisphere letters, `geo:` URIs, Google Maps / OpenStreetMap links; recognized position shown as a suggestion | `7ae8fb9` |
 | 2026-12-19 | "Map only" mode, on by default: hides each site's own interface, keeps the map and its copyright notices | `ea4d4a6` |
+| 2026-12-19 | "Map only" mode on Yandex: the CSS targets the container shared by the canvas (Map) and the image tiles (Satellite) | `6958a2a` |
+| 2026-12-19 | OSM, IGN, Esri and Sentinel-2 can be dragged in "map only" mode | `56d1259` |
+| 2026-12-19 | Apple Maps aligned with the other maps: padding removed, view read from the MapKit object | `50d81cd` |
+| 2026-12-19 | Orders lost by a page being replaced are sent again | `1448cde` |
+| 2026-12-19 | Whole interface in English, with a test | `a9d4633` |
+| 2026-12-19 | Self-correcting synchronization engine, simulator and random sessions | `2007bcb` |
+| 2026-12-19 | NASA FIRMS active fires overlay, 24 hours and 7 days | `23046cb` |
+| 2026-12-19 | Header controls kept inside the window | `beb1e02` |
+| 2026-12-19 | Tests on the real map sites (`npm run test:sites`) and screenshot generator | `ea12cbd` |
+| 2026-12-19 | Code comments, test names and documents in English | `c153419` |
+| 2026-12-19 | README in English with screenshots | `c116e3b` |
+| 2026-12-19 | Development loop: developer, reviewer and validator agents | `0564382` |
 
-Still open: Yandex without reload (its page has to be inspected).
+Still open:
+- Yandex without reload (its page has to be inspected).
+- Street View opened in Google during a burst of quick actions can stay open on an older place or layer (11 of 3,982 random simulated sessions). The next move or layer change brings Google back.
+- Google overlays: an ordinary map address carrying `!5m1!1e3` (probably the bicycling layer) would be read as Satellite. Not verified on the real site.
+- The FIRMS tile address used by the fires overlay is not documented by NASA and may change.
 
 ---
 
