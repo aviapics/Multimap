@@ -8,7 +8,9 @@
     "start": "electron .",
     "start:cpu": "electron . --mm-no-gpu",
     "shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1",
-    "test": "node --test"
+    "test": "node --test",
+    "test:sites": "electron e2e/run.js",
+    "screenshots": "electron e2e/screenshots.js"
   },
   "keywords": [],
   "author": "",

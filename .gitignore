@@ -5,3 +5,4 @@ Thumbs.db
 dist/
 out/
 src/icon.ico
+e2e/output/
