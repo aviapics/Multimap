@@ -23,6 +23,8 @@ const Geo = (typeof module !== 'undefined' && typeof require === 'function') ? r
  *  - fractionalZoom : la carte accepte un zoom décimal (URL ou applyViewScript) ; sinon zoom entier (F9)
  *  - resetStorageOnLayerChange : purger le stockage du site avant un changement de couche
  *    (Google mémorise le mode satellite et le restaure sinon)
+ *  - readViewScript: script returning the view actually displayed at the center of the pane,
+ *    { lat, lng, zoom }, or null. Polled by the host and preferred to the URL (Apple)
  *  - mapOnly: "map only" mode, see buildMapOnlyCss. { map, keep, hitArea, collapse, reveal }:
  *      map      : selector of the map surface; nothing is hidden while it is absent from the page
  *                 (consent page, captcha, loading)
@@ -338,6 +340,42 @@ const PROVIDERS = [
       const t = layer === 'satellite' ? 'k' : 'm';
       return `https://maps.apple.com/?ll=${lat.toFixed(6)},${lng.toFixed(6)}&z=${z}&t=${t}`;
     },
+    // Apple reserves room for its search panel through map.padding (up to 276 px, even when the panel
+    // is hidden): the requested center is shifted and the region is fitted in the remaining area, so
+    // the scale is wrong too. The site sets it again on every layout change, through the property or
+    // through setPadding(): lock both to zero.
+    guestScript: `
+      new Promise((resolve) => {
+        let tries = 0;
+        const timer = setInterval(() => {
+          const mk = window.mapkit;
+          const map = mk && mk.maps && mk.maps[0];
+          if (!map && ++tries <= 50) return;
+          clearInterval(timer);
+          if (!map) return resolve({ realign: false, reason: 'carte introuvable' });
+          try {
+            const zero = new mk.Padding(0, 0, 0, 0);
+            map.padding = zero;
+            Object.defineProperty(map, 'padding', { configurable: true, get: () => zero, set() {} });
+            map.setPadding = () => map;
+            resolve({ realign: true });
+          } catch (e) { resolve({ realign: false, reason: String(e) }); }
+        }, 200);
+      })`,
+    // The URL is not reliable: on place pages it keeps the place coordinates while the map moves
+    readViewScript: `
+      (function() {
+        try {
+          const map = window.mapkit.maps[0];
+          const w = map.element.clientWidth;
+          if (!w) return null;
+          return {
+            lat: map.center.latitude,
+            lng: map.center.longitude,
+            zoom: Math.log2(360 * w / (256 * map.region.span.longitudeDelta))
+          };
+        } catch (e) { return null; }
+      })()`,
     // MapKit JS (API publique) : mapkit.maps[0].setRegionAnimated. L'emprise est calculée en
     // Web Mercator (256 px × 2^zoom pour 360°) à partir de la taille réelle de la carte.
     // Non vérifié sur maps.apple.com : si mapkit n'est pas exposé, repli sur l'URL.

@@ -300,6 +300,7 @@ function init() {
       const wv = webviews.get(p.id);
       if (!wv || typeof wv.getURL !== 'function') return;
       try {
+        if (p.readViewScript) pollDirectView(p, wv);
         onGuestUrl(p, wv.getURL());
       } catch (err) {}
     });
@@ -726,6 +727,8 @@ function applyGuestCustomizations(wv, provider) {
         const text = Object.entries(info).map(([k, v]) => `${k}=${escapeHtml(String(v))}`).join(' · ');
         logEvent(provider.id, 'GUEST_SCRIPT', text);
         calibrateFromGuest(provider, info);
+        // Map area changed by the script: send the current view again
+        if (info.realign) synchronizeViews(null, [provider.id]);
       }
     }).catch(() => {});
   }
@@ -815,9 +818,28 @@ function calibrateAltitude(provider, rawParsed, expected) {
  */
 const lastSeenUrl = new Map();
 function onGuestUrl(provider, url) {
+  if (directReadOk.has(provider.id)) return; // position read from the map itself, see pollDirectView
   if (!url || url === lastSeenUrl.get(provider.id)) return;
   lastSeenUrl.set(provider.id, url);
   handleUrlChange(provider, url);
+}
+
+// Providers with readViewScript: the view is read from the map object instead of the URL.
+// The URL stays the fallback as long as the script returns nothing.
+const directReadOk = new Set(); // ids whose last direct read succeeded
+const lastDirectView = new Map();
+function pollDirectView(provider, wv) {
+  wv.executeJavaScript(provider.readViewScript).then((view) => {
+    if (!view || ![view.lat, view.lng, view.zoom].every(Number.isFinite)) {
+      directReadOk.delete(provider.id);
+      return;
+    }
+    directReadOk.add(provider.id);
+    const key = `${view.lat.toFixed(6)},${view.lng.toFixed(6)},${view.zoom.toFixed(2)}`;
+    if (lastDirectView.get(provider.id) === key) return;
+    lastDirectView.set(provider.id, key);
+    if (canReportView(provider)) handleReportedView(provider, MultiMapGeo.normalizeView(view));
+  }).catch(() => directReadOk.delete(provider.id));
 }
 
 /* --------------------------------------------------------------------------
@@ -879,16 +901,19 @@ function reportFastPath(provider, ok) {
     : `<strong>${provider.name}</strong> : objet carte introuvable dans la page, repli sur le rechargement.`);
 }
 
+// 1. Ignorer pendant la phase de démarrage ou si la sync est désactivée
+// 2. Ignorer formellement tout changement venant d'un panneau masqué / en arrière-plan,
+//    ou d'un panneau désynchronisé par l'utilisateur (F3)
+function canReportView(provider) {
+  return !isStartupGracePeriod && state.isSyncActive
+    && isPaneVisible(provider.id) && !state.lockedPanes.has(provider.id);
+}
+
 /**
  * Traite le changement d'URL d'un fournisseur
  */
 function handleUrlChange(sourceProvider, newUrl) {
-  // 1. Ignorer pendant la phase de démarrage ou si la sync est désactivée
-  if (isStartupGracePeriod || !state.isSyncActive) return;
-
-  // 2. Ignorer formellement tout changement venant d'un panneau masqué / en arrière-plan,
-  //    ou d'un panneau désynchronisé par l'utilisateur (F3)
-  if (!isPaneVisible(sourceProvider.id) || state.lockedPanes.has(sourceProvider.id)) return;
+  if (!canReportView(sourceProvider)) return;
 
   const pending = pendingSync.get(sourceProvider.id);
   let rawParsed = sourceProvider.parseUrl(newUrl, { altitudeK: altitudeK.get(sourceProvider.id) });
@@ -898,7 +923,12 @@ function handleUrlChange(sourceProvider, newUrl) {
     rawParsed = calibrateAltitude(sourceProvider, rawParsed, pending.view) || rawParsed;
   }
   // Position réellement affichée au centre (URL décalée chez certains sites, voir urlCenterShiftPx)
-  const parsed = correctReportedView(sourceProvider, rawParsed);
+  handleReportedView(sourceProvider, correctReportedView(sourceProvider, rawParsed));
+}
+
+// Handles the view displayed by a map, whether it comes from its URL or from a direct read
+function handleReportedView(sourceProvider, parsed) {
+  const pending = pendingSync.get(sourceProvider.id);
 
   // 3. Carte en attente d'écho après une sync : l'écho attendu lève l'attente,
   //    tout le reste (URL intermédiaires du rechargement) est ignoré jusqu'à expiration.
