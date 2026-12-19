@@ -277,7 +277,7 @@ scripts/               Desktop shortcut, icon, ready-to-use version
 
 With [Claude Code](https://claude.com/claude-code), `/dev-loop <task>` runs a developer agent, then an independent reviewer, then a validator that runs all the tests. Their findings go back to the developer until both report no error, and only then is the change committed.
 
-`AUDIT.md` is the code review with the list of fixes. `SPECIFICATIONS.md` is the initial vision, not the current state.
+[`ROADMAP.md`](ROADMAP.md) lists the ideas for the next versions. `AUDIT.md` is the code review with the list of fixes. `SPECIFICATIONS.md` is the initial vision, not the current state.
 
 ## Known limitations
 
