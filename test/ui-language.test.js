@@ -10,8 +10,8 @@ const ACCENTS = /[éèêëàâçùûôîïœÉÈÊÀÂÇÔÎ]/;
 // Names and labels that must stay as they are
 const ALLOWED = [/IGN – Géoplateforme/];
 
-test('index.html', () => {
-  const lines = read('src/renderer/index.html').split('\n').filter((l) => ACCENTS.test(l));
+for (const file of ['src/renderer/index.html', 'src/help/index.html']) test(file, () => {
+  const lines = read(file).split('\n').filter((l) => ACCENTS.test(l));
   assert.deepEqual(lines, []);
 });
 

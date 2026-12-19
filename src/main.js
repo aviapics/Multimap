@@ -38,6 +38,7 @@ if (!process.argv.includes('--mm-verbose')) {
 // for the persistent Google session). Handle a specific case through app.on('certificate-error').
 
 let mainWindow = null;
+let helpWindow = null;
 
 const WEBVIEW_PRELOAD = path.join(__dirname, 'webview-preload.js');
 // The only local page allowed in a map: the IGN / Esri base maps (src/tiles/index.html)
@@ -132,6 +133,7 @@ function matchShortcut(input) {
   const key = String(input.key || '');
 
   // Holding the key down must not switch back and forth
+  if (key === 'F1') return input.isAutoRepeat ? null : 'toggle-help';
   if (key === 'F11') return input.isAutoRepeat ? null : 'toggle-fullscreen';
   if (key === 'F12') return 'toggle-devtools';
   if (key === 'Escape' && mainWindow && mainWindow.isFullScreen()) return 'exit-fullscreen';
@@ -146,6 +148,9 @@ function matchShortcut(input) {
 function handleShortcut(name, sourceContents) {
   if (!mainWindow) return;
   switch (name) {
+    case 'toggle-help':
+      toggleHelp();
+      break;
     case 'toggle-fullscreen':
       setFullScreen(!mainWindow.isFullScreen());
       break;
@@ -167,8 +172,49 @@ function setFullScreen(value) {
   mainWindow.webContents.send('fullscreen-changed', value);
 }
 
+// Help page (F1), in its own window: it stays above the maps, full screen included
+function toggleHelp() {
+  if (helpWindow) {
+    helpWindow.close();
+    return;
+  }
+  helpWindow = new BrowserWindow({
+    parent: mainWindow,
+    width: 960,
+    height: 760,
+    minWidth: 480,
+    minHeight: 400,
+    minimizable: false,
+    fullscreenable: false,
+    title: 'MultiMap help',
+    backgroundColor: '#0a0e17',
+    icon: path.join(__dirname, 'icon.png'),
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
+  });
+  lockNavigation(helpWindow.webContents);
+  helpWindow.on('closed', () => { helpWindow = null; });
+  helpWindow.loadFile(path.join(__dirname, 'help', 'index.html'));
+}
+
+// Our own pages must never navigate nor open a window: links go to the external browser
+function lockNavigation(contents) {
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isHttpsUrl(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  contents.on('will-navigate', (event) => event.preventDefault());
+}
+
 app.on('web-contents-created', (event, contents) => {
   contents.on('before-input-event', (e, input) => {
+    // In the help window, F1 and Esc close it, and the shortcuts of the maps do nothing
+    if (helpWindow && contents === helpWindow.webContents) {
+      if (input.type === 'keyDown' && !input.isAutoRepeat && (input.key === 'F1' || input.key === 'Escape')) {
+        e.preventDefault();
+        helpWindow.close();
+      }
+      return;
+    }
     const shortcut = matchShortcut(input);
     if (!shortcut) return;
     e.preventDefault();
@@ -222,12 +268,7 @@ function createWindow() {
     }
   });
 
-  // The interface itself must never navigate nor open a window
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isHttpsUrl(url)) shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  lockNavigation(mainWindow.webContents);
 
   mainWindow.on('leave-full-screen', () => {
     if (mainWindow) mainWindow.webContents.send('fullscreen-changed', false);

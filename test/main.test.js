@@ -12,15 +12,29 @@ const vm = require('node:vm');
 
 const SRC = path.join(__dirname, '..', 'src');
 
+class FakeWindow {
+  constructor(options) {
+    this.options = options;
+    this.events = {};
+    this.webContents = { setWindowOpenHandler() {}, on() {}, send() {} };
+    FakeWindow.opened.push(this);
+  }
+  on(name, fn) { this.events[name] = fn; }
+  loadFile(file) { this.file = file; }
+  close() { this.events.closed(); this.closed = true; }
+}
+
 function loadMain() {
+  FakeWindow.opened = [];
+  const appEvents = {};
   const handlers = {};
   const opened = [];
   const requests = [];
   const copied = [];
   const response = { ok: true, status: 200, json: async () => [] };
   const electron = {
-    app: { setName() {}, requestSingleInstanceLock: () => true, quit() {}, on() {}, disableHardwareAcceleration() {}, commandLine: { appendSwitch() {} }, whenReady: () => new Promise(() => {}) },
-    BrowserWindow: class {}, Menu: {}, session: {},
+    app: { setName() {}, requestSingleInstanceLock: () => true, quit() {}, on: (name, fn) => { appEvents[name] = fn; }, disableHardwareAcceleration() {}, commandLine: { appendSwitch() {} }, whenReady: () => new Promise(() => {}) },
+    BrowserWindow: FakeWindow, Menu: {}, session: {},
     ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
     shell: { openExternal: (url) => opened.push(url) },
     clipboard: { writeText: (text) => copied.push(text) },
@@ -32,7 +46,7 @@ function loadMain() {
     console, __dirname: SRC, URL, Buffer, setTimeout: (fn) => setImmediate(fn), clearTimeout
   });
   vm.runInContext(fs.readFileSync(path.join(SRC, 'main.js'), 'utf8'), ctx);
-  return { ctx, handlers, opened, requests, copied, response, run: (code) => vm.runInContext(code, ctx) };
+  return { ctx, appEvents, handlers, opened, requests, copied, response, run: (code) => vm.runInContext(code, ctx) };
 }
 
 describe('Webview hardening', () => {
@@ -112,6 +126,52 @@ describe('Full screen', () => {
     press('Escape');
     assert.equal(full, false);
     assert.deepEqual(sent, [true, false, true, false].map((value) => ['fullscreen-changed', value]));
+  });
+});
+
+describe('Help (F1)', () => {
+  // Presses a key in a page, as Electron reports it
+  function keyboard(appEvents, contents) {
+    let listener;
+    contents.on = (name, fn) => { if (name === 'before-input-event') listener = fn; };
+    contents.getType = () => 'window';
+    appEvents['web-contents-created'](null, contents);
+    return (key, more = {}) => {
+      let prevented = false;
+      listener({ preventDefault: () => { prevented = true; } }, { type: 'keyDown', key, ...more });
+      return prevented;
+    };
+  }
+
+  test('F1 opens the help and closes it, from the maps or from the help itself', () => {
+    const { appEvents, run, ctx } = loadMain();
+    const sent = [];
+    ctx.__window = { isFullScreen: () => true, setFullScreen: () => sent.push('fullscreen'), webContents: { send: (...args) => sent.push(args) } };
+    run('mainWindow = __window');
+    const map = keyboard(appEvents, {});
+
+    assert.equal(map('F1'), true);
+    assert.equal(FakeWindow.opened.length, 1);
+    const help = FakeWindow.opened[0];
+    assert.ok(fs.existsSync(help.file), help.file);
+    assert.equal(help.options.parent, ctx.__window);
+    const inHelp = keyboard(appEvents, help.webContents);
+
+    // Key still held down when the window opens, and shortcuts of the maps
+    assert.equal(inHelp('F1', { isAutoRepeat: true }), false);
+    assert.equal(inHelp('F11'), false);
+    assert.equal(inHelp('k', { control: true }), false);
+    assert.equal(help.closed, undefined);
+
+    // Esc closes the help, not the full screen behind it
+    assert.equal(inHelp('Escape'), true);
+    assert.equal(help.closed, true);
+    assert.deepEqual(sent, []);
+
+    map('F1');
+    assert.equal(FakeWindow.opened.length, 2);
+    map('F1');
+    assert.equal(FakeWindow.opened[1].closed, true);
   });
 });
 

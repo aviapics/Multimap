@@ -17,7 +17,7 @@ class HiddenWindow extends electron.BrowserWindow {
   constructor(options) {
     super({ ...options, show: false });
     this.webContents.setBackgroundThrottling(false);
-    win = this;
+    win = win || this; // the first window is the app, the next one is the help
   }
 }
 const load = Module._load;

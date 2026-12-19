@@ -114,10 +114,20 @@ powershell -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1 -Cpu
 
 ## Usage
 
+1. Type an address, a place or coordinates in the search bar and press `Enter`.
+2. Choose a layout at the top right, then the map of each pane in the menu above it.
+3. Drag or zoom any map, the others follow. Use the **Map / Satellite** switch to change them all.
+4. Press `F11` to see only the maps.
+
+**Press `F1` at any time for help**: every button, the layouts, the shortcuts and what to do when a map misbehaves.
+
+### Shortcuts
+
 Shortcuts work even when a map has the focus.
 
 | Shortcut | Action |
 |---|---|
+| `F1` | Open or close the help |
 | `Ctrl+K` | Search |
 | `Ctrl+L` | Event console |
 | `Ctrl+1` … `Ctrl+8` | Show Google, Bing, Apple, Yandex, OpenStreetMap, IGN, Esri or Sentinel-2 alone |
@@ -189,6 +199,7 @@ They need neither network nor display, and run in a few seconds.
 | `fires.test.js` | Position of the fire tiles at every zoom level |
 | `tiles.test.js` | Local page for IGN, Esri and Sentinel-2 |
 | `main.test.js` | Allowed pages, permissions, shortcuts, geocoding |
+| `help.test.js` | The help page lists every map, shortcut and button of the app |
 | `launcher.test.js` | `MultiMap.cmd`: line endings, required Node.js version |
 | `app-load.test.js` | The interface loads without error |
 | `ui-language.test.js` | No French text left in the interface |
@@ -221,7 +232,7 @@ They run the real app, in a hidden window with a temporary profile, on the real 
 - no button, field or panel of the site is visible in map only mode, and the copyright notice is;
 - dragging the map moves the others to the same place.
 
-They also cover search, layouts, toggles, the toolbar at several window widths and the fire overlay. A report and screenshots are written to `e2e/output/`.
+They also cover search, layouts, toggles, the toolbar at several window widths, the fire overlay, full screen and the help window. A report and screenshots are written to `e2e/output/`.
 
 These tests depend on third-party sites. A failure can mean that a site has changed, which is precisely what they are meant to detect.
 
@@ -236,6 +247,7 @@ src/
   geo.js               Coordinates, projection, formats
   providers.js         One object per map: URLs, page scripts, map only selectors
   fires.js             NASA FIRMS tile geometry
+  help/                Help page (F1)
   tiles/               Local Leaflet page for IGN, Esri and Sentinel-2
   renderer/            Interface: HTML, CSS and synchronization engine (app.js)
 test/                  Unit tests

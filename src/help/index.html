@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>MultiMap help</title>
+  <link rel="stylesheet" href="help.css">
+</head>
+<body>
+  <nav>
+    <div class="brand"><img src="../icon.png" alt="">MultiMap help</div>
+    <a href="#start">Getting started</a>
+    <a href="#toolbar">Toolbar</a>
+    <a href="#panes">Layouts and panes</a>
+    <a href="#search">Search</a>
+    <a href="#shortcuts">Shortcuts</a>
+    <a href="#fires">Active fires</a>
+    <a href="#problems">Problems</a>
+    <a href="#privacy">Privacy</a>
+    <p><kbd>F1</kbd> or <kbd>Esc</kbd> closes this window</p>
+  </nav>
+
+  <main>
+    <section id="start">
+      <h1>Getting started</h1>
+      <p>MultiMap shows several online maps of the same place, at the same scale. Drag or zoom one map and the others follow.</p>
+      <ol>
+        <li>Type an address, a place or coordinates in the search bar, then press <kbd>Enter</kbd>.</li>
+        <li>Choose a layout at the top right: one map, two maps or four.</li>
+        <li>Choose the map of each pane in the menu above it.</li>
+        <li>Switch all maps between <b>Map</b> and <b>Satellite</b>.</li>
+        <li>Press <kbd>F11</kbd> to see only the maps.</li>
+      </ol>
+      <p>Position, layout, maps and options come back the next time you start the app.</p>
+    </section>
+
+    <section id="toolbar">
+      <h2>Toolbar</h2>
+      <table>
+        <tr><th>📍</th><td><b>Coordinates</b> of the center of the maps. Click to copy them. Right-click for degrees, minutes and seconds, or a link.</td></tr>
+        <tr><th>🗺️ 🛰️</th><td><b>Map / Satellite</b> for all maps at once. OpenStreetMap has no satellite imagery and stays in Map view.</td></tr>
+        <tr><th>🔗</th><td><b>Sync</b>: turns synchronization of all the maps on or off.</td></tr>
+        <tr><th>🎯</th><td><b>Crosshair</b> at the center of each map, to compare them precisely.</td></tr>
+        <tr><th>🖱️</th><td><b>Mirror cursor</b>: shows the point under the mouse on the other maps.</td></tr>
+        <tr><th>🖼️</th><td><b>Map only</b>: hides the search boxes, buttons and panels of the sites. Turn it off to use place cards, Street View, directions or to sign in.</td></tr>
+        <tr><th>🔥</th><td><b>Active fires</b>: each click goes from off to the last 24 hours, then to the last 7 days.</td></tr>
+        <tr><th>⭐</th><td><b>Bookmarks</b>: add, rename or delete places, and export or import them as GeoJSON.</td></tr>
+        <tr><th>🔄</th><td><b>Reload</b> all maps.</td></tr>
+        <tr><th>📜</th><td><b>Logs</b>: what each map is doing, useful when something goes wrong.</td></tr>
+      </table>
+    </section>
+
+    <section id="panes">
+      <h2>Layouts and panes</h2>
+      <table>
+        <tr><th>Tabs</th><td>One map at a time. Use the tabs to change map.</td></tr>
+        <tr><th>Duo V</th><td>Two maps side by side.</td></tr>
+        <tr><th>Duo H</th><td>Two maps stacked.</td></tr>
+        <tr><th>Grid 4</th><td>Four maps.</td></tr>
+      </table>
+      <p>The bar above each map has a menu to choose the map, and these buttons:</p>
+      <table>
+        <tr><th>🔓</th><td>Unsync this map to look somewhere else with it. Click again to bring it back with the others.</td></tr>
+        <tr><th>🔄</th><td>Reload this map.</td></tr>
+        <tr><th>↗</th><td>Open this map in your browser.</td></tr>
+      </table>
+    </section>
+
+    <section id="search">
+      <h2>Search</h2>
+      <p>In the results, use <kbd>↑</kbd> <kbd>↓</kbd> to choose, <kbd>Enter</kbd> to go there and <kbd>Esc</kbd> to close the list. Coordinates can be typed in these forms, latitude first:</p>
+      <table>
+        <tr><th>Decimal</th><td><code>48.8584, 2.2945</code></td></tr>
+        <tr><th>With letters</th><td><code>48.8584 N, 2.2945 E</code></td></tr>
+        <tr><th>Degrees, minutes, seconds</th><td><code>48°51'30.2"N 2°17'40.2"E</code></td></tr>
+        <tr><th>Decimal minutes</th><td><code>48°51.504'N 2°17.67'E</code></td></tr>
+        <tr><th>Links</th><td><code>geo:48.8584,2.2945</code>, or a full Google Maps or OpenStreetMap address. Short links (<code>maps.app.goo.gl</code>) are not recognized.</td></tr>
+      </table>
+    </section>
+
+    <section id="shortcuts">
+      <h2>Shortcuts</h2>
+      <p>They work even after a click inside a map.</p>
+      <table>
+        <tr><th><kbd>F1</kbd></th><td>Open or close this help</td></tr>
+        <tr><th><kbd>F11</kbd></th><td>Full screen with only the chosen maps. <kbd>F11</kbd> or <kbd>Esc</kbd> leaves it.</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>K</kbd></th><td>Search</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>L</kbd></th><td>Open or close the logs</td></tr>
+        <tr><th><kbd>F12</kbd></th><td>Developer tools</td></tr>
+      </table>
+      <p>Show one map alone:</p>
+      <table>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>1</kbd></th><td>Google Maps</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>2</kbd></th><td>Bing Maps</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>3</kbd></th><td>Apple Maps</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>4</kbd></th><td>Yandex Maps</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>5</kbd></th><td>OpenStreetMap</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>6</kbd></th><td>IGN</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>7</kbd></th><td>Esri</td></tr>
+        <tr><th><kbd>Ctrl</kbd>+<kbd>8</kbd></th><td>Sentinel-2</td></tr>
+      </table>
+    </section>
+
+    <section id="fires">
+      <h2>Active fires</h2>
+      <p>The points come from <a href="https://firms.modaps.eosdis.nasa.gov/" target="_blank">NASA FIRMS</a>. Each one is a hot spot seen by a satellite: a wildfire, but also agricultural burning, a gas flare or a volcano. Fires hidden by clouds are missed.</p>
+      <p class="warning">Do not use this layer for safety decisions.</p>
+      <p>It is hidden on an unsynced map, while synchronization is off and while a map is moving.</p>
+    </section>
+
+    <section id="problems">
+      <h2>Problems</h2>
+      <dl>
+        <dt>A map does not follow the others</dt>
+        <dd>Check that <b>Sync</b> is on and that 🔓 is not active on this map. Then reload it with the 🔄 button above it.</dd>
+        <dt>Google and Yandex move later than the others</dt>
+        <dd>This is normal. Their pages reload after each move, when you release the mouse.</dd>
+        <dt>The zoom level changes slightly</dt>
+        <dd>Google Satellite and OpenStreetMap only have whole zoom levels. The other maps adapt while one of them is visible. Zoom goes from 2 to 20.</dd>
+        <dt>A map is blank, flickers or shows wrong colors</dt>
+        <dd>Close the app and start it without graphics acceleration, from a terminal opened in the MultiMap folder: <code>.\MultiMap.cmd --mm-no-gpu</code></dd>
+        <dt>A site shows its buttons again, or asks for something</dt>
+        <dd>The site has probably changed. Turn off 🖼️ to see its whole page and answer it.</dd>
+      </dl>
+    </section>
+
+    <section id="privacy">
+      <h2>Privacy</h2>
+      <p>Bookmarks and options stay on your computer. Searches are sent to OpenStreetMap (Nominatim). Each map site receives the position shown, as it would in a browser. Sites cannot access your location.</p>
+    </section>
+  </main>
+</body>
+</html>

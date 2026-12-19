@@ -13,6 +13,7 @@
  * Options: --only=apple,yandex (map ids, or app for the interface checks).
  *  Screenshots and report: e2e/output/
  */
+const { webContents } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { start, host, guest, sleep, until, getWindow } = require('./harness');
@@ -309,6 +310,31 @@ async function checkFullScreen() {
   record('fullscreen', 'app', 'view kept', compare(await expectedView(), view).ok);
 }
 
+// F1 pressed for real: in the interface, inside a map, then in the help window itself
+async function checkHelp() {
+  const helpPage = () => webContents.getAllWebContents().find((c) => c.getURL().endsWith('/help/index.html'));
+  const press = (contents, keyCode) => {
+    contents.sendInputEvent({ type: 'keyDown', keyCode });
+    contents.sendInputEvent({ type: 'keyUp', keyCode });
+  };
+  for (const [from, contents] of [['interface', getWindow().webContents], ['map', await guest('google')]]) {
+    for (const closing of ['F1', 'Escape']) {
+      press(contents, 'F1');
+      const opened = await until(() => Boolean(helpPage()) && !helpPage().isLoading(), 5000);
+      record('help', from, 'F1 opens', Boolean(opened));
+      if (!opened) continue;
+      const help = helpPage();
+      const page = await help.executeJavaScript(`({ title: document.title, sections: document.querySelectorAll('section').length,
+        styled: getComputedStyle(document.body).display === 'flex', icon: document.images[0].naturalWidth > 0,
+        overflow: document.documentElement.scrollWidth - innerWidth })`);
+      record('help', from, 'page', page.title === 'MultiMap help' && page.sections > 0 && page.styled && page.icon && page.overflow <= 0, JSON.stringify(page));
+      if (from === 'interface') fs.writeFileSync(path.join(OUTPUT, `help-${closing}.png`), (await help.capturePage()).toPNG());
+      press(help, closing);
+      record('help', from, `${closing} closes`, Boolean(await until(() => !helpPage(), 5000)));
+    }
+  }
+}
+
 async function checkFires() {
   const drawn = () => host(`state.gridPanes.map((id) => {
     const overlay = document.querySelector('#pane-' + id + ' .fires-overlay');
@@ -371,6 +397,7 @@ async function run() {
     await showGrid(GRIDS[0]);
     await checkFires();
     await checkFullScreen();
+    await checkHelp();
   }
   await showGrid(GRIDS[0]);
   await host("jumpToCoordinates(48.8584, 2.2945, 16)");
