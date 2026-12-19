@@ -23,10 +23,12 @@ const Geo = (typeof module !== 'undefined' && typeof require === 'function') ? r
  *  - fractionalZoom : la carte accepte un zoom décimal (URL ou applyViewScript) ; sinon zoom entier (F9)
  *  - resetStorageOnLayerChange : purger le stockage du site avant un changement de couche
  *    (Google mémorise le mode satellite et le restaure sinon)
- *  - mapOnly: "map only" mode, see buildMapOnlyCss. { map, keep, collapse, reveal }:
+ *  - mapOnly: "map only" mode, see buildMapOnlyCss. { map, keep, hitArea, collapse, reveal }:
  *      map      : selector of the map surface; nothing is hidden while it is absent from the page
  *                 (consent page, captcha, loading)
  *      keep     : selectors left visible: attribution (required by the terms of use), cookie banners
+ *      hitArea  : element left visible itself, but not its children: it receives the mouse events
+ *                 when the map surface does not (Leaflet tiles ignore the mouse)
  *      collapse : selectors removed from the layout, for bars that reserve space above the map
  *      reveal   : kept elements that the site itself fades out in small panes (Apple legal links)
  */
@@ -103,7 +105,7 @@ function googleAltitudeK(distance, zoom, lat) {
 const MAP_ONLY_ATTRIBUTE = 'data-mm-map-only';
 
 // Local Leaflet page (IGN, Esri, Sentinel-2) and openstreetmap.org
-const LEAFLET_MAP_ONLY = { map: '.leaflet-map-pane', keep: ['.leaflet-control-attribution'] };
+const LEAFLET_MAP_ONLY = { map: '.leaflet-map-pane', hitArea: '.leaflet-container', keep: ['.leaflet-control-attribution'] };
 
 /**
  * CSS of the "map only" mode, active while <html> carries MAP_ONLY_ATTRIBUTE.
@@ -111,12 +113,13 @@ const LEAFLET_MAP_ONLY = { map: '.leaflet-map-pane', keep: ['.leaflet-control-at
  * visibility keeps the page layout unchanged, hence the calibrated center offsets, and hidden
  * elements no longer catch clicks.
  */
-function buildMapOnlyCss({ map, keep = [], collapse = [], reveal = [] }) {
+function buildMapOnlyCss({ map, keep = [], hitArea = null, collapse = [], reveal = [] }) {
   const root = `html[${MAP_ONLY_ATTRIBUTE}]:has(${map})`;
-  const visible = [map, ...keep];
-  const visibleTree = visible.flatMap((s) => [s, `${s} *`]).join(', ');
+  const trees = [map, ...keep];
+  const visible = hitArea ? [...trees, hitArea] : trees;
+  const spared = [...visible, ...trees.map((s) => `${s} *`)].join(', ');
   const rules = [
-    `${root} body *:not(:is(${visibleTree})) { visibility: hidden !important; }`,
+    `${root} body *:not(:is(${spared})) { visibility: hidden !important; }`,
     `${root} :is(${visible.join(', ')}) { visibility: visible !important; }`
   ];
   if (collapse.length > 0) rules.push(`${root} :is(${collapse.join(', ')}) { display: none !important; }`);

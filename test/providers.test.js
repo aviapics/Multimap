@@ -509,11 +509,11 @@ test('mapOnly: every provider declares a map surface and keeps its attribution',
 });
 
 test('buildMapOnlyCss: rules depend on the attribute and on the presence of the map', () => {
-  const css = buildMapOnlyCss({ map: '#m canvas', keep: ['.legal'], collapse: ['header'], reveal: ['.legal'] });
+  const css = buildMapOnlyCss({ map: '#m canvas', keep: ['.legal'], hitArea: '#m', collapse: ['header'], reveal: ['.legal'] });
   const rules = css.split('\n');
   assert.equal(rules.length, 4);
   for (const rule of rules) assert.ok(rule.startsWith(`html[${MAP_ONLY_ATTRIBUTE}]:has(#m canvas) `), rule);
-  assert.match(rules[0], /:not\(:is\(#m canvas, #m canvas \*, \.legal, \.legal \*\)\) \{ visibility: hidden !important; \}/);
+  assert.match(rules[0], /:not\(:is\(#m canvas, \.legal, #m, #m canvas \*, \.legal \*\)\) \{ visibility: hidden !important; \}/);
   assert.match(rules[2], /:is\(header\) \{ display: none !important; \}/);
   assert.equal(buildMapOnlyCss({ map: 'canvas' }).split('\n').length, 2);
 });
