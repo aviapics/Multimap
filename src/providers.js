@@ -77,7 +77,7 @@ function parseTilePageUrl(url) {
   const m = String(url).match(/#map=(\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)(?:&layer=(map|satellite))?/);
   if (!m) return null;
   return {
-    ...Geo.normalizeView({ lat: parseFloat(m[2]), lng: parseFloat(m[3]), zoom: parseFloat(m[1]) }),
+    ...Geo.normalizeReading({ lat: parseFloat(m[2]), lng: parseFloat(m[3]), zoom: parseFloat(m[1]) }),
     layer: m[4] === 'satellite' ? 'satellite' : 'map',
     layerExplicit: Boolean(m[4])
   };
@@ -159,8 +159,15 @@ const PROVIDERS = [
         return `https://www.google.com/maps/@${lat.toFixed(6)},${lng.toFixed(6)},${z}z?entry=ttu`;
       }
     },
+    // Same view under another address, when the first request stayed unanswered
+    retryUrl: (url) => `${url}&retry=${Date.now()}`,
     // opts.altitudeK : constantes calibrées par l'hôte, par unité ({ a, m }) — voir plus bas
     parseUrl: (url, opts) => {
+      // Street View and photos ("@lat,lng,3a,75y,30h,90t/data=!3m7!1e1...") are not a map: no view to read
+      // there. The first !1e is the kind of view, later ones can be overlays.
+      const kind = url.match(/!1e(\d+)/);
+      if (!(kind && kind[1] === '3') && /@-?[\d.]+,-?[\d.]+,[\d.]+a,[\d.]+y/.test(url)) return null;
+
       // Détection de la couche Satellite
       const isSat = url.includes('!1e3') || url.includes('t=k') || url.includes('t=h');
       let altitude = null;
@@ -197,14 +204,14 @@ const PROVIDERS = [
                 altitude = alt;
                 altitudeUnit = altMatch[2];
                 const K = (opts && opts.altitudeK && opts.altitudeK[altitudeUnit]) || GOOGLE_ALTITUDE_K;
-                zoom = Geo.clampZoom(Math.log2((K * googleCosLat(lat)) / alt));
+                zoom = Math.max(Geo.MIN_READ_ZOOM, Math.min(Geo.MAX_READ_ZOOM, Math.log2((K * googleCosLat(lat)) / alt)));
               }
             } else {
               // 3. Simple nombre de zoom sans suffixe
               const numMatch = param.match(/^(\d+(?:\.\d+)?)/);
               if (numMatch) {
                 const val = parseFloat(numMatch[1]);
-                if (val >= 1 && val <= 23) {
+                if (val >= 0 && val <= 23) {
                   zoom = val;
                 }
               }
@@ -213,7 +220,7 @@ const PROVIDERS = [
         }
 
         const result = {
-          ...Geo.normalizeView({ lat, lng, zoom }),
+          ...Geo.normalizeReading({ lat, lng, zoom }),
           layer: isSat ? 'satellite' : 'map',
           layerExplicit: true
         };
@@ -230,7 +237,7 @@ const PROVIDERS = [
         const rawLat = parseFloat(dMatch[1]);
         const rawLng = parseFloat(dMatch[2]);
         return {
-          ...Geo.normalizeView({ lat: rawLat, lng: rawLng, zoom: 16 }),
+          ...Geo.normalizeReading({ lat: rawLat, lng: rawLng, zoom: 16 }),
           layer: isSat ? 'satellite' : 'map',
           layerExplicit: true
         };
@@ -255,9 +262,10 @@ const PROVIDERS = [
         let tries = 0;
         const timer = setInterval(() => {
           const ml = window.__mmMap;
-          if (ml && typeof ml.getContainer === 'function') {
+          // Right after loading the map has no size yet: its center cannot be measured
+          const c = ml && typeof ml.getContainer === 'function' && ml.getContainer().getBoundingClientRect();
+          if (c && c.width && c.height) {
             clearInterval(timer);
-            const c = ml.getContainer().getBoundingClientRect();
             return resolve({
               offsetX: Math.round(innerWidth / 2 - (c.left + c.width / 2)),
               offsetY: Math.round(innerHeight / 2 - (c.top + c.height / 2))
@@ -294,6 +302,8 @@ const PROVIDERS = [
             let dx = 0, dy = 0;
             if (typeof ml.getContainer === 'function' && typeof ml.easeTo === 'function') {
               const c = ml.getContainer().getBoundingClientRect();
+              // Not laid out yet, or still at the size of the previous layout: use the URL
+              if (!c.width || !c.height || c.width > innerWidth + 2 || c.height > innerHeight + 2) return false;
               dx = Math.round(innerWidth / 2 - (c.left + c.width / 2));
               dy = Math.round(innerHeight / 2 - (c.top + c.height / 2));
               ml.easeTo({ ...target, offset: [dx, dy], duration: 0 });
@@ -320,7 +330,7 @@ const PROVIDERS = [
       const rawLng = parseFloat(cpMatch[2]);
       const rawZoom = lvlMatch ? parseFloat(lvlMatch[1]) : 16;
       return {
-        ...Geo.normalizeView({ lat: rawLat, lng: rawLng, zoom: rawZoom }),
+        ...Geo.normalizeReading({ lat: rawLat, lng: rawLng, zoom: rawZoom }),
         layer: styleMatch && (styleMatch[1] === 'a' || styleMatch[1] === 'h' || styleMatch[1] === 'b') ? 'satellite' : 'map',
         layerExplicit: Boolean(styleMatch)
       };
@@ -340,6 +350,8 @@ const PROVIDERS = [
       const t = layer === 'satellite' ? 'k' : 'm';
       return `https://maps.apple.com/?ll=${lat.toFixed(6)},${lng.toFixed(6)}&z=${z}&t=${t}`;
     },
+    // The URL does not follow the map: the same address may be needed again for another position
+    retryUrl: (url) => `${url}&retry=${Date.now()}`,
     // Apple reserves room for its search panel through map.padding (up to 276 px, even when the panel
     // is hidden): the requested center is shifted and the region is fitted in the remaining area, so
     // the scale is wrong too. The site sets it again on every layout change, through the property or
@@ -372,7 +384,8 @@ const PROVIDERS = [
           return {
             lat: map.center.latitude,
             lng: map.center.longitude,
-            zoom: Math.log2(360 * w / (256 * map.region.span.longitudeDelta))
+            zoom: Math.log2(360 * w / (256 * map.region.span.longitudeDelta)),
+            layer: /satellite|hybrid/i.test(map.mapType) ? 'satellite' : 'map'
           };
         } catch (e) { return null; }
       })()`,
@@ -420,7 +433,7 @@ const PROVIDERS = [
       const zMatch = decodedUrl.match(/[?&]z=(\d+(?:\.\d+)?)/);
       const tMatch = decodedUrl.match(/[?&]t=([kmh])/);
       return {
-        ...Geo.normalizeView({ lat, lng, zoom: zMatch ? parseFloat(zMatch[1]) : 16 }),
+        ...Geo.normalizeReading({ lat, lng, zoom: zMatch ? parseFloat(zMatch[1]) : 16 }),
         layer: tMatch && (tMatch[1] === 'k' || tMatch[1] === 'h') ? 'satellite' : 'map',
         layerExplicit: Boolean(tMatch)
       };
@@ -498,7 +511,7 @@ const PROVIDERS = [
       const lMatch = decodedUrl.match(/[?&]l=([a-z,]+)/);
       const isSat = Boolean(lMatch && lMatch[1].split(',').includes('sat'));
       return {
-        ...Geo.normalizeView({ lat: rawLat, lng: rawLng, zoom: zMatch ? parseFloat(zMatch[1]) : 16 }),
+        ...Geo.normalizeReading({ lat: rawLat, lng: rawLng, zoom: zMatch ? parseFloat(zMatch[1]) : 16 }),
         layer: isSat ? 'satellite' : 'map',
         layerExplicit: Boolean(lMatch)
       };
@@ -525,7 +538,7 @@ const PROVIDERS = [
       const m = String(url).match(/#map=(\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/);
       if (!m) return null;
       return {
-        ...Geo.normalizeView({ lat: parseFloat(m[2]), lng: parseFloat(m[3]), zoom: parseFloat(m[1]) }),
+        ...Geo.normalizeReading({ lat: parseFloat(m[2]), lng: parseFloat(m[3]), zoom: parseFloat(m[1]) }),
         layer: 'map',
         layerExplicit: false
       };

@@ -1,0 +1,118 @@
+/**
+ * Tests of the main process (main.js) with a fake Electron: webview hardening, permissions,
+ * shortcuts and geocoding.
+ */
+
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const vm = require('node:vm');
+
+const SRC = path.join(__dirname, '..', 'src');
+
+function loadMain() {
+  const handlers = {};
+  const opened = [];
+  const requests = [];
+  const copied = [];
+  const response = { ok: true, status: 200, json: async () => [] };
+  const electron = {
+    app: { setName() {}, requestSingleInstanceLock: () => true, quit() {}, on() {}, disableHardwareAcceleration() {}, commandLine: { appendSwitch() {} }, whenReady: () => new Promise(() => {}) },
+    BrowserWindow: class {}, Menu: {}, session: {},
+    ipcMain: { handle: (name, fn) => { handlers[name] = fn; } },
+    shell: { openExternal: (url) => opened.push(url) },
+    clipboard: { writeText: (text) => copied.push(text) },
+    net: { fetch: async (url, options) => { requests.push({ url, options }); return response; } }
+  };
+  const ctx = vm.createContext({
+    require: (name) => (name === 'electron' ? electron : require(name)),
+    process: { argv: [], platform: 'win32', versions: { chrome: '140.0.0.0' }, on() {} },
+    console, __dirname: SRC, URL, Buffer, setTimeout: (fn) => setImmediate(fn), clearTimeout
+  });
+  vm.runInContext(fs.readFileSync(path.join(SRC, 'main.js'), 'utf8'), ctx);
+  return { ctx, handlers, opened, requests, copied, response, run: (code) => vm.runInContext(code, ctx) };
+}
+
+describe('Webview hardening', () => {
+  const { ctx } = loadMain();
+
+  test('only https pages and the local base map page are allowed', () => {
+    const tiles = pathToFileURL(path.join(SRC, 'tiles', 'index.html')).href;
+    assert.equal(ctx.isAllowedWebviewSrc('https://www.google.com/maps'), true);
+    assert.equal(ctx.isAllowedWebviewSrc(`${tiles}?source=ign#map=16/48/2`), true);
+    for (const src of ['http://example.com', 'javascript:alert(1)', 'data:text/html,x', 'not a url', '',
+      pathToFileURL(path.join(SRC, 'main.js')).href, pathToFileURL(path.join(SRC, 'tiles', '..', 'renderer', 'index.html')).href]) {
+      assert.equal(ctx.isAllowedWebviewSrc(src), false, src);
+    }
+  });
+
+  test('every map permission except fullscreen is denied, geolocation included', () => {
+    let onRequest; let onCheck;
+    ctx.configureSession({
+      setUserAgent() {}, setPermissionRequestHandler: (fn) => { onRequest = fn; }, setPermissionCheckHandler: (fn) => { onCheck = fn; },
+      clearStorageData: async () => {}, cookies: { set: async () => {} },
+      webRequest: new Proxy({}, { get: () => () => {} })
+    });
+    const granted = (permission) => { let result; onRequest(null, permission, (ok) => { result = ok; }); return result; };
+    assert.equal(granted('fullscreen'), true);
+    for (const p of ['geolocation', 'media', 'notifications', 'clipboard-read']) assert.equal(granted(p), false, p);
+    assert.equal(onCheck(null, 'geolocation'), false);
+  });
+
+  test('the user agent does not reveal Electron', () => {
+    assert.match(ctx.buildUserAgent(), /Chrome\/140\.0\.0\.0/);
+    assert.doesNotMatch(ctx.buildUserAgent(), /Electron/);
+  });
+});
+
+describe('Shortcuts', () => {
+  const { ctx } = loadMain();
+  const press = (key, modifiers = {}) => ctx.matchShortcut({ type: 'keyDown', key, ...modifiers });
+
+  test('known shortcuts', () => {
+    assert.equal(press('k', { control: true }), 'focus-search');
+    assert.equal(press('L', { control: true }), 'toggle-logs');
+    assert.equal(press('8', { control: true }), 'tab-8');
+    assert.equal(press('F11'), 'toggle-fullscreen');
+    assert.equal(press('F12'), 'toggle-devtools');
+  });
+
+  test('plain typing and other combinations are left to the maps', () => {
+    assert.equal(press('k'), null);
+    assert.equal(press('k', { control: true, shift: true }), null);
+    assert.equal(press('Escape'), null);
+    assert.equal(ctx.matchShortcut({ type: 'keyUp', key: 'F11' }), null);
+  });
+});
+
+describe('IPC', () => {
+  test('only https links are opened externally', () => {
+    const { handlers, opened } = loadMain();
+    assert.equal(handlers['open-external'](null, 'https://example.com'), true);
+    assert.equal(handlers['open-external'](null, 'file:///C:/Windows/system32/calc.exe'), false);
+    assert.deepEqual(opened, ['https://example.com']);
+  });
+
+  test('geocoding: encoded query, bounded limit, identified app, cleaned results', async () => {
+    const { handlers, requests, response } = loadMain();
+    response.json = async () => [{ display_name: 'A', lat: '1.5', lon: '2.5', extra: 'x' }, { display_name: 'B', lat: 'nope', lon: '1' }];
+    const out = await handlers.geocode(null, '  rue & café ', 99);
+    assert.deepEqual(JSON.parse(JSON.stringify(out)), [{ display_name: 'A', lat: 1.5, lon: 2.5 }]);
+    assert.match(requests[0].url, /limit=10&q=rue%20%26%20caf%C3%A9$/);
+    assert.match(requests[0].options.headers['User-Agent'], /MultiMap/);
+    assert.doesNotMatch(requests[0].options.headers['User-Agent'], /@/);
+  });
+
+  test('geocoding: too short queries are not sent, and an error does not block the queue', async () => {
+    const { handlers, requests, response } = loadMain();
+    assert.equal((await handlers.geocode(null, 'a', 5)).length, 0);
+    assert.equal(requests.length, 0);
+    response.ok = false;
+    await assert.rejects(handlers.geocode(null, 'Paris', 1), /Nominatim/);
+    response.ok = true;
+    await handlers.geocode(null, 'Paris', 1);
+    assert.equal(requests.length, 2);
+  });
+});

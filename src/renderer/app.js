@@ -153,9 +153,8 @@ function togglePaneLock(providerId) {
     : `<strong>${provider.name}</strong> synced again.`);
   showToast(locked ? `${provider.name} unsynced` : `${provider.name} synced again`);
 
-  if (!locked && viewDiffersFromState(lastAppliedView.get(providerId))) {
-    synchronizeViews(null, [providerId]);
-  }
+  // The map may have moved on its own meanwhile, which lastAppliedView does not tell
+  if (!locked) realignNow([providerId]);
 }
 
 /* --------------------------------------------------------------------------
@@ -216,7 +215,7 @@ function viewDiffersFromState(view) {
   if (!view) return true;
   return Math.abs(view.lat - state.lat) > 1e-7
     || Math.abs(view.lng - state.lng) > 1e-7
-    || Math.abs(view.zoom - state.zoom) > 0.01
+    || Math.abs(view.zoom - commonZoom()) > 0.06
     || view.layer !== state.layer;
 }
 
@@ -229,27 +228,28 @@ function viewDiffersFromState(view) {
    -------------------------------------------------------------------------- */
 const PENDING_TIMEOUT_MS = 4000;
 const navigating = new Set(); // ids of the maps loading a new page on our request
-const pendingSync = new Map(); // id -> { view, until, from (URL before sending), retried }
+const pendingSync = new Map(); // id -> { view, until }
 
 // sentZoom : zoom réellement envoyé à cette carte (entier ou décimal selon le fournisseur, F9)
-function markPending(providerId, sentZoom) {
+function markPending(providerId, sentZoom, attempt = 0) {
   const view = snapshotView();
   view.zoom = Number.isFinite(sentZoom) ? sentZoom : Math.round(view.zoom);
-  const wv = webviews.get(providerId);
-  let from = null;
-  try { from = wv.getURL(); } catch (e) {} // webview not ready yet
-  pendingSync.set(providerId, { view, until: Date.now() + PENDING_TIMEOUT_MS, from });
+  // More time after each attempt, for pages that are slow rather than lost
+  pendingSync.set(providerId, { view, until: Date.now() + PENDING_TIMEOUT_MS * 2 ** attempt });
 }
 
 // Une vue remontée correspond-elle (à quelques pixels près) à la vue attendue ?
-// La couche n'est pas comparée : certains sites réécrivent ou retirent ce paramètre.
-function matchesExpectedView(parsed, expected) {
+// The layer counts only when the URL states it: some sites remove this parameter.
+function matchesExpectedView(parsed, expected, tolerancePx = 4) {
+  if (parsed.layerExplicit && parsed.layer !== expected.layer) return false;
   const zoom = Math.min(parsed.zoom || expected.zoom, expected.zoom);
-  const coordTol = Math.max(0.0002, 360 / Math.pow(2, zoom + 6));
+  const coordTol = Math.max(0.000002, tolerancePx * MultiMapGeo.degreesPerPixel(zoom)); // at least the rounding of the URLs
   const lngDiff = MultiMapGeo.lngDistance(parsed.lng, expected.lng);
-  return Math.abs(parsed.lat - expected.lat) <= coordTol
+  // A degree of latitude covers more pixels away from the equator
+  const latTol = Math.max(0.000002, coordTol * Math.cos(expected.lat * Math.PI / 180));
+  return Math.abs(parsed.lat - expected.lat) <= latTol
     && lngDiff <= coordTol
-    && (!parsed.zoom || Math.abs(parsed.zoom - expected.zoom) <= 0.6);
+    && (!parsed.zoom || Math.abs(parsed.zoom - expected.zoom) <= 0.15); // rounding of the sites: 0.1
 }
 
 // Signets préconfigurés
@@ -274,6 +274,21 @@ function isPaneVisible(providerId) {
   return !pane.classList.contains('hidden-pane');
 }
 
+function pollMaps() {
+  if (isStartupGracePeriod) return;
+  PROVIDERS.forEach((p) => {
+    if (!isPaneVisible(p.id)) return;
+    const wv = webviews.get(p.id);
+    if (!wv || typeof wv.getURL !== 'function') return;
+    try {
+      if (p.readViewScript) pollDirectView(p, wv);
+      if (!state.isSyncActive) return;
+      onGuestUrl(p, wv.getURL());
+      realignIfNeeded(p, wv);
+    } catch (err) {} // webview not ready yet
+  });
+}
+
 function init() {
   loadSession(); // F1 : avant buildPanes, pour que les cartes s'ouvrent sur la dernière position
   loadBookmarks();
@@ -283,6 +298,7 @@ function init() {
   applyRestoredStateToUI();
   updateCoordsUI();
   updateLayoutUI();
+  watchPaneSizes();
 
   // F1 : sauvegarde de la session (toutes les 2 s si elle a changé, et à la fermeture)
   setInterval(saveSession, 2000);
@@ -291,25 +307,15 @@ function init() {
   // Fin de la période de stabilisation initiale après 2,5s
   setTimeout(() => {
     isStartupGracePeriod = false;
+    // A move made meanwhile has been seen but not handled
+    lastSeenUrl.delete(state.lastInteractedProvider);
+    lastDirectView.delete(state.lastInteractedProvider);
     logEvent('system', 'STARTUP_READY', 'Startup stabilization period over. Synchronization is active.');
   }, 2500);
 
   // Filet de sécurité unique : polling hôte via getURL() (reflète aussi pushState/replaceState).
   // Les événements did-navigate* restent la source principale (voir attachWebviewEvents).
-  setInterval(() => {
-    if (isStartupGracePeriod || !state.isSyncActive) return;
-
-    PROVIDERS.forEach((p) => {
-      if (!isPaneVisible(p.id)) return;
-      const wv = webviews.get(p.id);
-      if (!wv || typeof wv.getURL !== 'function') return;
-      try {
-        if (p.readViewScript) pollDirectView(p, wv);
-        retryLostSync(p, wv);
-        onGuestUrl(p, wv.getURL());
-      } catch (err) {}
-    });
-  }, 250);
+  setInterval(pollMaps, 250);
 
   logEvent('system', 'INIT', `MultiMap Desktop initialized at [${state.lat}, ${state.lng}].`);
 }
@@ -533,7 +539,9 @@ function buildPanes() {
     // URL initiale générée
     const initialUrl = providerUrl(p);
     wv.src = initialUrl;
+    lastSentUrl.set(p.id, initialUrl);
     lastAppliedView.set(p.id, snapshotView());
+    untouched.add(p.id);
 
     // Écoute des événements de la WebView
     attachWebviewEvents(wv, p);
@@ -544,6 +552,7 @@ function buildPanes() {
     crosshair.innerHTML = '<div class="crosshair-circle"></div><div class="crosshair-line h"></div><div class="crosshair-line v"></div>';
 
     webviewWrapper.appendChild(wv);
+
     webviewWrapper.appendChild(crosshair);
 
     // Point du curseur miroir (F8), positionné par showMirrorCursor
@@ -574,7 +583,7 @@ function buildPanes() {
 
     // Boutons de toolbar du pane
     toolbar.querySelector('.btn-pane-reload').addEventListener('click', () => {
-      wv.reload();
+      reloadMap(p);
       logEvent(p.id, 'RELOAD', `Manual reload of ${p.name}.`);
     });
 
@@ -591,17 +600,59 @@ function buildPanes() {
 /* ==========================================================================
    GESTION DES ÉVÉNEMENTS DES WEBVIEWS (SYNCHRONISATION)
    ========================================================================== */
+// Maps that kept a decimal zoom while the others were rounded (see snapZoomIfNeeded): correcting them
+// means a reload, which waits until the user has moved on to another map.
+const keptOwnZoom = new Set();
+
+// Maps the user has not touched since the last view sent to them: what they display is known
+const untouched = new Set();
+
+function setLeader(providerId) {
+  state.lastInteractedProvider = providerId;
+  const toCorrect = [...keptOwnZoom].filter((id) => id !== providerId);
+  if (toCorrect.length > 0) synchronizeViews(null, toCorrect);
+}
+
+// Reloading the current address would lose the view of the sites whose URL does not tell the displayed
+// center (Apple, Yandex): open the address of the view instead.
+function reloadMap(provider) {
+  const { id } = provider;
+  const wv = webviews.get(id);
+  const followed = state.isSyncActive && !state.lockedPanes.has(id);
+  const shown = shownView(provider);
+  realignments.delete(id); // asked by the user: every attempt is available again
+  if (followed) {
+    markPending(id, commonZoom());
+    untouched.add(id);
+    keptOwnZoom.delete(id);
+    lastAppliedView.set(id, { ...snapshotView(), zoom: commonZoom() });
+  }
+  const target = followed ? freshUrl(provider) : null;
+  if (providerUrl(provider).includes('#') || (!followed && !shown)) return wv.reload(); // position in the fragment
+  const layer = shown && shown.layerExplicit ? shown.layer : state.layer;
+  const url = target || provider.getUrl(shown.lat, shown.lng, shown.zoom, layer);
+  lastSentUrl.set(id, url);
+  sentPageLoaded.delete(id);
+  wv.loadURL(url).catch(() => {}); // rejected when another navigation replaces this one
+}
+
 function attachWebviewEvents(wv, provider) {
   // 1. Interaction réelle de l'utilisateur dans la carte : elle devient maître,
   //    et une éventuelle attente d'écho sur cette carte est levée.
   wv.addEventListener('ipc-message', (event) => {
     if (event.channel === 'user-interaction') {
-      state.lastInteractedProvider = provider.id;
-      pendingSync.delete(provider.id);
+      untouched.delete(provider.id);
+      setLeader(provider.id);
+      // A view on its way to this map is not forgotten: sent again unless the gesture moves the map
+      if (pendingSync.delete(provider.id)) deferOrder(provider.id);
       onGesturePhase(provider.id, event.args[0]);
     }
     if (event.channel === 'pointer-pos') {
-      const [x, y, w, h] = event.args;
+      const [x, y, w, h, pressed] = event.args;
+      if (gestureActive.get(provider.id)) {
+        if (pressed) lastTouchAt.set(provider.id, Date.now());
+        else onGesturePhase(provider.id, 'up'); // released outside the map
+      }
       showMirrorCursor(provider.id, x - w / 2, y - h / 2);
     }
     if (event.channel === 'pointer-leave') {
@@ -613,9 +664,11 @@ function attachWebviewEvents(wv, provider) {
   //    Électron les émet nativement : plus besoin de hooker history dans la page.
   wv.addEventListener('did-navigate-in-page', (event) => {
     if (event.isMainFrame === false) return;
+    requested.delete(wv);
     onGuestUrl(provider, event.url);
   });
   wv.addEventListener('did-navigate', (event) => {
+    requested.delete(wv);
     onGuestUrl(provider, event.url);
   });
 
@@ -658,47 +711,193 @@ function setReportedOffset(provider, x, y, reason) {
   }
 }
 
-// A navigation order sent while a page is still loading can be lost: the map then stays on its previous
-// position. When the expected view never came, compare with what the map shows and send it again, once.
-function retryLostSync(provider, wv) {
-  const pending = pendingSync.get(provider.id);
-  if (!pending || pending.retried || Date.now() < pending.until || provider.readViewScript) return;
-  if (state.lockedPanes.has(provider.id)) return;
-  const url = wv.getURL();
-  const raw = provider.parseUrl(url, { altitudeK: altitudeK.get(provider.id) });
-  if (!raw) return;
-  const shown = correctReportedView(provider, (raw.altitude && url !== pending.from && calibrateAltitude(provider, raw, pending.view)) || raw);
-  if (matchesExpectedView(shown, pending.view)) {
-    pendingSync.delete(provider.id);
-    return;
-  }
-  pending.retried = true;
-  pending.until = Date.now() + PENDING_TIMEOUT_MS;
-  logEvent(provider.id, 'SYNC_RETRY', 'Expected position not reached: sent again.');
-  navigateWebview(wv, providerUrl(provider));
+// A resized pane keeps its center only if the site handles it well, and its center offset changes:
+// send the view again, once the size is stable. Reloading maps (no script) keep their center.
+const RESIZE_SETTLE_MS = 500;
+const resizeTimers = new Map();
+function onPaneResized(providerId) {
+  clearTimeout(resizeTimers.get(providerId));
+  resizeTimers.set(providerId, setTimeout(() => {
+    resizeTimers.delete(providerId);
+    if (isStartupGracePeriod || gestureActive.get(providerId)) return;
+    if (fastPathOk.get(providerId) === true) synchronizeViews(null, [providerId], { live: true });
+  }, RESIZE_SETTLE_MS));
 }
 
-// A page that has just loaded on a position requested earlier: the last order was sent to the previous
-// page. No need to wait for retryLostSync.
-function checkLoadedView(provider, wv) {
+function watchPaneSizes() {
+  const observer = new ResizeObserver((entries) => entries.forEach((entry) => {
+    if (entry.contentRect.width > 0) onPaneResized(entry.target.dataset.providerId);
+  }));
+  document.querySelectorAll('.map-pane').forEach((pane) => observer.observe(pane));
+}
+
+// What a map shows, as far as its page tells: position, zoom, and layer when it is stated
+function shownView(provider) {
+  if (directReadOk.has(provider.id)) return lastDirectRead.get(provider.id) || null;
+  try {
+    const url = webviews.get(provider.id).getURL();
+    const raw = provider.parseUrl(url, { altitudeK: currentAltitudeK(provider, url) });
+    return raw && correctReportedView(provider, raw, url);
+  } catch (e) { return null; } // webview not ready yet
+}
+
+function isAligned(provider) {
+  const shown = shownView(provider);
+  // Nothing to compare (Street View, consent page, startup...): left alone, unless an order got no answer
+  if (!shown) return !unansweredOrders.has(provider.id);
+  const fine = supportsFractionalZoom(provider);
+  // A decimal zoom must be rounded for every map as soon as this one takes part (see snapZoomIfNeeded)
+  if (!fine && !snapTimer && Math.abs(state.zoom - MultiMapGeo.urlZoom(state.zoom)) > 0.01) return false;
+  const expected = { ...snapshotView(), zoom: commonZoom() };
+  if (snapTimer && state.lastInteractedProvider === provider.id) expected.zoom = state.zoom; // rounded later
+  const limit = currentZoomLimit(provider.id);
+  if (limit && Math.sign(expected.zoom - limit.zoom) === limit.direction && Math.abs(shown.zoom - limit.zoom) < 0.15) expected.zoom = limit.zoom;
+  // The only accepted difference, see keptOwnZoom
+  if (keptOwnZoom.has(provider.id) && state.lastInteractedProvider === provider.id && Math.abs(shown.zoom - expected.zoom) <= 0.51
+    && PROVIDERS.some((p) => isPaneVisible(p.id) && !state.lockedPanes.has(p.id) && !supportsFractionalZoom(p))) expected.zoom = shown.zoom;
+  return matchesExpectedView(shown, expected, 1.5);
+}
+
+// Last line of defence: whatever went wrong (order lost, page arriving late, move made while the
+// synchronization was paused...), a map at rest that does not show the common view receives it again.
+// The number of attempts is limited for each view: a site that does not obey must not reload forever.
+const MAX_REALIGNMENTS = 3;
+const ALIGNED_MS = 10000;
+const MISALIGNED_MS = 1500; // a page that settles is not an error
+const realignments = new Map(); // id -> { key, since, attempts }
+
+function realignmentOf(id) {
+  const key = JSON.stringify(snapshotView());
+  let entry = realignments.get(id);
+  if (!entry || entry.key !== key) {
+    entry = { key, since: null, alignedSince: null, attempts: 0 };
+    realignments.set(id, entry);
+  }
+  return entry;
+}
+
+// Zoom that a site did not go past, here and in this layer: imagery is not as detailed everywhere.
+// Without it, every move would make the app insist again. Forgotten as soon as the user goes elsewhere.
+const ZOOM_LIMIT_AREA_PX = 2000;
+const zoomLimit = new Map(); // id -> { lat, lng, layer, zoom, direction: 1 (cannot zoom in) or -1 (out) }
+
+function currentZoomLimit(id) {
+  const limit = zoomLimit.get(id);
+  if (!limit) return null;
+  const perPixel = MultiMapGeo.degreesPerPixel(limit.zoom);
+  const px = Math.hypot(MultiMapGeo.lngDistance(state.lng, limit.lng), state.lat - limit.lat) / perPixel;
+  if (limit.layer === state.layer && px < ZOOM_LIMIT_AREA_PX) return limit;
+  zoomLimit.delete(id);
+  return null;
+}
+
+function realignIfNeeded(provider, wv) {
+  const { id } = provider;
+  if (!canReportView(provider) || isBeingHandled(id) || isPageComing(wv)) return;
+  if (deferredOrders.has(id) || scheduledSyncSource) return; // an order is about to leave
+  const pending = pendingSync.get(id);
+  if (pending && Date.now() < pending.until) return;
+  pendingSync.delete(id);
+
+  const entry = realignmentOf(id);
+  if (isAligned(provider)) {
+    entry.since = null;
+    // Really there, and not a page about to move again: a later incident gets every attempt
+    if (entry.alignedSince === null) entry.alignedSince = Date.now();
+    else if (Date.now() - entry.alignedSince > ALIGNED_MS) entry.attempts = 0;
+    return;
+  }
+  entry.alignedSince = null;
+  if (entry.since === null) entry.since = Date.now();
+  if (entry.attempts >= MAX_REALIGNMENTS) {
+    const shown = shownView(provider);
+    if (shown && matchesExpectedView({ ...shown, zoom: 0 }, snapshotView())) {
+      zoomLimit.set(id, { ...snapshotView(), zoom: shown.zoom, direction: Math.sign(commonZoom() - shown.zoom) });
+    }
+    return;
+  }
+  if (!pending && Date.now() - entry.since < MISALIGNED_MS) return;
+
+  entry.attempts++;
+  entry.since = null;
+  const shown = shownView(provider);
+  const found = shown
+    ? `${MultiMapGeo.lngDeltaInPixels(state.lng, shown.lng, state.zoom).toFixed(1)} px, zoom ${formatZoom(shown.zoom)}, ${escapeHtml(String(shown.layer))}`
+    : 'no map shown';
+  logEvent(id, 'SYNC_RETRY', `Expected view not reached (${found}): sent again (${entry.attempts}/${MAX_REALIGNMENTS}).`);
+  requested.delete(wv);
+  navigating.delete(id); // the awaited page never came
+  synchronizeViews(null, [id], { attempt: entry.attempts });
+}
+
+function needsRealignment(provider) {
+  if (viewDiffersFromState(lastAppliedView.get(provider.id))) return true;
   const pending = pendingSync.get(provider.id);
-  if (!pending || state.lockedPanes.has(provider.id)) return;
-  const loaded = provider.parseUrl(wv.getURL());
+  return !(pending && Date.now() < pending.until) && !isAligned(provider); // else already on its way
+}
+
+// Realigns at once the given maps that do not show the common view
+function realignNow(ids) {
+  const stale = followedMaps().filter((p) => ids.includes(p.id) && needsRealignment(p)).map((p) => p.id);
+  if (stale.length > 0) synchronizeViews(null, stale);
+  return stale;
+}
+
+// A page that has just loaded may have been requested for an earlier view: no need to wait for
+// realignIfNeeded. The position comes from the address asked for, not rewritten by the site yet.
+function checkLoadedView(provider, wv) {
+  sentPageLoaded.add(provider.id);
+  unansweredOrders.delete(provider.id);
+  requested.delete(wv);
+  directReadOk.delete(provider.id);
+  lastDirectView.delete(provider.id);
+  if (isStartupGracePeriod || !state.isSyncActive || state.lockedPanes.has(provider.id)) return;
+  const loaded = provider.parseUrl(wv.getURL(), { altitudeK: currentAltitudeK(provider) });
   if (!loaded) return;
-  const tolerance = 360 / Math.pow(2, pending.view.zoom + 6);
-  const samePlace = Math.abs(loaded.lat - pending.view.lat) <= tolerance
-    && MultiMapGeo.lngDistance(loaded.lng, pending.view.lng) <= tolerance;
-  if (!samePlace) navigateWebview(wv, providerUrl(provider));
+  const zoomOk = Math.abs(loaded.zoom - MultiMapGeo.urlZoom(state.zoom)) <= 1; // rounded in some addresses
+  if (zoomOk && matchesExpectedView({ ...loaded, zoom: state.zoom }, snapshotView())) return;
+  // A site that opens another view than the one requested must not be reloaded forever
+  const entry = realignmentOf(provider.id);
+  if (entry.attempts >= MAX_REALIGNMENTS) return;
+  if (pendingSync.has(provider.id)) {
+    entry.attempts++;
+    navigateWebview(wv, freshUrl(provider));
+  } else if (provider.id !== state.lastInteractedProvider) {
+    entry.attempts++;
+    synchronizeViews(null, [provider.id]);
+  }
 }
 
 // URL de la vue courante pour ce fournisseur. Pas de compensation à l'envoi par URL : la carte
 // centre la position demandée sur sa zone de carte ; seul ce qu'elle RAPPORTE est corrigé.
+// Same view under an address never requested, for the sites that may ignore one already used
+function freshUrl(provider) {
+  const url = providerUrl(provider);
+  return provider.retryUrl ? provider.retryUrl(url) : url;
+}
+
 function providerUrl(provider) {
-  return provider.getUrl(state.lat, state.lng, state.zoom, state.layer);
+  return provider.getUrl(state.lat, state.lng, commonZoom(), state.layer);
+}
+
+function showsSentAddress(provider, parsed) {
+  if (!lastSentUrl.has(provider.id)) return false;
+  const sent = provider.parseUrl(lastSentUrl.get(provider.id));
+  return Boolean(sent) && Math.abs(sent.zoom - parsed.zoom) < 0.05
+    && matchesExpectedView({ ...parsed, layerExplicit: false }, sent, 1);
+}
+
+// Once the loaded page has shown another address, the one we sent has no special meaning any more
+function forgetSentAddress(provider, url) {
+  if (!sentPageLoaded.has(provider.id)) return;
+  const parsed = provider.parseUrl(url);
+  if (parsed && !showsSentAddress(provider, parsed)) lastSentUrl.delete(provider.id);
 }
 
 // Position réellement affichée au centre du panneau, à partir de celle que la carte rapporte
-function correctReportedView(provider, parsed) {
+function correctReportedView(provider, parsed, url) {
+  // Yandex shifts its address only once its sidebar is collapsed: until then, it is the one we asked for
+  if (provider.urlCenterShiftPx && showsSentAddress(provider, parsed)) return parsed;
   const { x, y } = currentReportedOffset(provider);
   if (!x && !y) return parsed;
   return { ...parsed, ...MultiMapGeo.shiftByPixels(parsed, x, y, parsed.zoom || state.zoom) };
@@ -770,7 +969,14 @@ function applyGuestCustomizations(wv, provider) {
         logEvent(provider.id, 'GUEST_SCRIPT', text);
         calibrateFromGuest(provider, info);
         // Map area changed by the script: send the current view again
-        if (info.realign) synchronizeViews(null, [provider.id]);
+        const entry = realignmentOf(provider.id);
+        // Part of a normal load, unless the page came with the wrong layer: it is then loaded again
+        const shown = shownView(provider);
+        const wrongLayer = Boolean(shown && shown.layerExplicit && shown.layer !== state.layer);
+        if (info.realign && (!wrongLayer || entry.attempts < MAX_REALIGNMENTS)) {
+          if (wrongLayer) entry.attempts++;
+          synchronizeViews(null, [provider.id]);
+        }
       }
     }).catch(() => {});
   }
@@ -806,23 +1012,54 @@ function supportsFractionalZoom(provider) {
 // Si une carte visible n'affiche que des zooms entiers (Google en Satellite, OSM), toutes les cartes
 // s'alignent sur le zoom entier le plus proche, y compris la carte manipulée quand elle peut être
 // recalée sans rechargement : sinon elles montreraient des échelles différentes (rapport 2^0,3…).
-function snapZoomIfNeeded(sourceProviderId) {
-  const visible = PROVIDERS.filter((p) => isPaneVisible(p.id) && webviews.has(p.id) && !state.lockedPanes.has(p.id));
-  const integerOnly = visible.filter((p) => !supportsFractionalZoom(p));
-  if (integerOnly.length === 0) return;
+// Returns true when the common zoom has been rounded. The map in use is corrected only once it is left
+// alone: rounding it between two wheel notches or under a held button would undo the gesture.
+const SNAP_IDLE_MS = 1000;
+let snapTimer = null;
+
+function followedMaps() {
+  return PROVIDERS.filter((p) => isPaneVisible(p.id) && webviews.has(p.id) && !state.lockedPanes.has(p.id));
+}
+
+// Zoom to show on every map. While the rounding of state.zoom waits, the other maps already get it.
+function commonZoom() {
+  return followedMaps().some((p) => !supportsFractionalZoom(p))
+    ? MultiMapGeo.urlZoom(state.zoom) : MultiMapGeo.urlZoomFine(state.zoom);
+}
+
+function snapZoomIfNeeded(sourceProviderId = null) {
+  const integerOnly = followedMaps().filter((p) => !supportsFractionalZoom(p));
   const rounded = MultiMapGeo.urlZoom(state.zoom);
-  if (Math.abs(state.zoom - rounded) < 0.01) return;
+  if (integerOnly.length === 0 || Math.abs(state.zoom - rounded) < 0.01) return false;
+
+  const leader = state.lastInteractedProvider || sourceProviderId;
+  if (leader && isBeingHandled(leader, SNAP_IDLE_MS)) {
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(() => {
+      snapTimer = null;
+      if (state.isSyncActive && snapZoomIfNeeded()) realignNow(PROVIDERS.map((p) => p.id).filter((id) => id !== state.lastInteractedProvider));
+    }, SNAP_IDLE_MS);
+    return false;
+  }
 
   logEvent('sync', 'ZOOM_SNAP', `Zoom ${formatZoom(state.zoom)} → ${rounded}: <strong>${integerOnly.map((p) => p.name).join(', ')}</strong> only supports integer zooms.`);
   state.zoom = rounded;
   updateCoordsUI();
 
   // Recaler la carte manipulée, sans rechargement (chemin direct seulement)
-  const source = PROVIDERS.find((p) => p.id === sourceProviderId);
-  const wv = source && webviews.get(source.id);
-  if (source && wv && typeof source.applyViewScript === 'function' && supportsFractionalZoom(source)) {
-    wv.executeJavaScript(source.applyViewScript({ lat: state.lat, lng: state.lng, zoom: rounded })).catch(() => {});
+  const source = followedMaps().find((p) => p.id === leader);
+  if (!source || !supportsFractionalZoom(source)) return true;
+  const keepOwnZoom = () => {
+    keptOwnZoom.add(source.id);
+  };
+  if (typeof source.applyViewScript === 'function') {
+    webviews.get(source.id).executeJavaScript(source.applyViewScript({ lat: state.lat, lng: state.lng, zoom: rounded }))
+      .then((result) => { if (!result) keepOwnZoom(); })
+      .catch(() => {});
+  } else {
+    keepOwnZoom();
   }
+  return true;
 }
 
 /* --------------------------------------------------------------------------
@@ -831,7 +1068,25 @@ function snapZoomIfNeeded(sourceProviderId) {
    conversion dépend de la taille du panneau. Sur l'écho d'une sync, le zoom affiché est connu
    (celui qu'on a envoyé) : on en déduit la constante K pour cette unité et cette taille de panneau.
    -------------------------------------------------------------------------- */
-const altitudeK = new Map(); // id -> { a, m }
+// Measured: the constant is proportional to the pane height (356 px and 780 px give the same ratio),
+// so it is stored per pixel and survives a change of layout.
+const altitudeK = new Map(); // id -> { a, m }, per pixel of height
+const DEFAULT_K_PER_PX = GOOGLE_ALTITUDE_K / 543;
+
+const lastHeight = new Map();  // id -> last height while visible (0 when hidden)
+const heightOfUrl = new Map(); // id -> { url, height } when the site wrote its last address
+function paneHeight(provider) {
+  const wv = webviews.get(provider.id);
+  if (wv && wv.clientHeight) lastHeight.set(provider.id, wv.clientHeight);
+  return lastHeight.get(provider.id) || 543;
+}
+
+function currentAltitudeK(provider, url) {
+  const { a = DEFAULT_K_PER_PX, m = DEFAULT_K_PER_PX } = altitudeK.get(provider.id) || {};
+  const written = heightOfUrl.get(provider.id);
+  const height = written && written.url === url ? written.height : paneHeight(provider);
+  return { a: a * height, m: m * height };
+}
 
 function calibrateAltitude(provider, rawParsed, expected) {
   // Seulement si l'écho est bien à la position envoyée (sinon ce n'est pas notre vue)
@@ -844,8 +1099,10 @@ function calibrateAltitude(provider, rawParsed, expected) {
 
   const unit = rawParsed.altitudeUnit;
   const current = altitudeK.get(provider.id) || {};
-  const previous = current[unit] || GOOGLE_ALTITUDE_K;
-  altitudeK.set(provider.id, { ...current, [unit]: K });
+  const previous = currentAltitudeK(provider)[unit];
+  // The constant is known from the pane height: a large correction means another zoom is displayed
+  if (unit === 'm' && Math.abs(Math.log2(previous / K)) > 0.5) return null;
+  altitudeK.set(provider.id, { ...current, [unit]: K / paneHeight(provider) });
   const before = Math.log2(previous / K); // écart de zoom corrigé
   if (Math.abs(before) > 0.05) {
     logEvent(provider.id, 'ZOOM_CALIBRATION', `Distance → zoom conversion recalibrated ("${unit}"): corrected by ${before > 0 ? '+' : ''}${before.toFixed(2)} zoom.`);
@@ -863,13 +1120,16 @@ function onGuestUrl(provider, url) {
   if (directReadOk.has(provider.id)) return; // position read from the map itself, see pollDirectView
   if (!url || url === lastSeenUrl.get(provider.id)) return;
   lastSeenUrl.set(provider.id, url);
+  heightOfUrl.set(provider.id, { url, height: paneHeight(provider) });
+  forgetSentAddress(provider, url);
   handleUrlChange(provider, url);
 }
 
 // Providers with readViewScript: the view is read from the map object instead of the URL.
 // The URL stays the fallback as long as the script returns nothing.
 const directReadOk = new Set(); // ids whose last direct read succeeded
-const lastDirectView = new Map();
+const lastDirectView = new Map(); // id -> key of the last view handled
+const lastDirectRead = new Map(); // id -> last view read
 function pollDirectView(provider, wv) {
   wv.executeJavaScript(provider.readViewScript).then((view) => {
     if (!view || ![view.lat, view.lng, view.zoom].every(Number.isFinite)) {
@@ -877,10 +1137,12 @@ function pollDirectView(provider, wv) {
       return;
     }
     directReadOk.add(provider.id);
-    const key = `${view.lat.toFixed(6)},${view.lng.toFixed(6)},${view.zoom.toFixed(2)}`;
+    const read = { ...MultiMapGeo.normalizeReading(view), layer: view.layer, layerExplicit: Boolean(view.layer) };
+    lastDirectRead.set(provider.id, read);
+    const key = `${view.lat.toFixed(6)},${view.lng.toFixed(6)},${view.zoom.toFixed(2)},${view.layer}`;
     if (lastDirectView.get(provider.id) === key) return;
     lastDirectView.set(provider.id, key);
-    if (canReportView(provider)) handleReportedView(provider, MultiMapGeo.normalizeView(view));
+    if (canReportView(provider)) handleReportedView(provider, read);
   }).catch(() => directReadOk.delete(provider.id));
 }
 
@@ -902,7 +1164,33 @@ let syncDebounceTimer = null;
 let scheduledSyncSource = null;
 let liveSyncTimer = null;
 
+// A map being handled receives no order: it would move under the mouse, and the gesture would be taken
+// for the effect of the order. The order waits, and is dropped if the gesture moves the map.
+const HANDLED_MS = 400;
+const HELD_MAX_MS = 30000; // without any movement; a release outside the map is seen at the next one
+const lastTouchAt = new Map();
+const deferredOrders = new Set();
+
+function isBeingHandled(providerId, idleMs = HANDLED_MS) {
+  const elapsed = Date.now() - (lastTouchAt.has(providerId) ? lastTouchAt.get(providerId) : -Infinity);
+  return elapsed < (gestureActive.get(providerId) ? HELD_MAX_MS : idleMs);
+}
+
+function deferOrder(providerId) {
+  if (deferredOrders.has(providerId)) return;
+  deferredOrders.add(providerId);
+  const check = () => {
+    if (!deferredOrders.has(providerId)) return;
+    const wv = webviews.get(providerId);
+    if (isBeingHandled(providerId) || (wv && isPageComing(wv))) return void setTimeout(check, HANDLED_MS);
+    deferredOrders.delete(providerId);
+    realignNow([providerId]); // nothing to send if the awaited page has arrived meanwhile
+  };
+  setTimeout(check, HANDLED_MS);
+}
+
 function onGesturePhase(providerId, phase) {
+  lastTouchAt.set(providerId, Date.now());
   if (phase === 'down') {
     gestureActive.set(providerId, true);
     hideMirrorCursors();
@@ -958,14 +1246,17 @@ function handleUrlChange(sourceProvider, newUrl) {
   if (!canReportView(sourceProvider)) return;
 
   const pending = pendingSync.get(sourceProvider.id);
-  let rawParsed = sourceProvider.parseUrl(newUrl, { altitudeK: altitudeK.get(sourceProvider.id) });
+  let rawParsed = sourceProvider.parseUrl(newUrl, { altitudeK: currentAltitudeK(sourceProvider) });
   if (!rawParsed || isNaN(rawParsed.lat) || isNaN(rawParsed.lng)) return;
-  // Google Satellite : calibrage distance → zoom sur l'écho d'une sync (zoom envoyé connu)
-  if (pending && rawParsed.altitude) {
-    rawParsed = calibrateAltitude(sourceProvider, rawParsed, pending.view) || rawParsed;
+  // Google Satellite: distance to zoom calibration, while the displayed zoom is known. Google may
+  // write the distance after the expected URL was already seen, hence the last view sent.
+  const known = pending ? pending.view
+    : untouched.has(sourceProvider.id) ? lastAppliedView.get(sourceProvider.id) : null;
+  if (known && rawParsed.altitude) {
+    rawParsed = calibrateAltitude(sourceProvider, rawParsed, { ...known, zoom: MultiMapGeo.urlZoom(known.zoom) }) || rawParsed;
   }
   // Position réellement affichée au centre (URL décalée chez certains sites, voir urlCenterShiftPx)
-  handleReportedView(sourceProvider, correctReportedView(sourceProvider, rawParsed));
+  handleReportedView(sourceProvider, correctReportedView(sourceProvider, rawParsed, newUrl));
 }
 
 // Handles the view displayed by a map, whether it comes from its URL or from a direct read
@@ -973,15 +1264,13 @@ function handleReportedView(sourceProvider, parsed) {
   const pending = pendingSync.get(sourceProvider.id);
 
   // 3. Carte en attente d'écho après une sync : l'écho attendu lève l'attente,
-  //    tout le reste (URL intermédiaires du rechargement) est ignoré jusqu'à expiration.
+  //    tout le reste (URL intermédiaires du rechargement) est ignoré.
   if (pending) {
     if (matchesExpectedView(parsed, pending.view)) {
       pendingSync.delete(sourceProvider.id);
       return;
     }
-    if (Date.now() < pending.until) return;
-    if (!pending.retried) return; // retryLostSync decides: view reached after all, or sent again
-    pendingSync.delete(sourceProvider.id);
+    return; // after the delay, realignIfNeeded sends the view again
   }
 
   // 4. Seule la carte avec laquelle l'utilisateur a interagi en dernier pilote les autres.
@@ -993,22 +1282,24 @@ function handleReportedView(sourceProvider, parsed) {
   }
 
   // Calculer l'écart avec les coordonnées courantes
-  const latDiff = Math.abs(state.lat - parsed.lat);
-  const lngDiff = MultiMapGeo.lngDistance(state.lng, parsed.lng); // franchissement du méridien 180° compris
-  const zoomDiff = parsed.zoom ? Math.abs(state.zoom - parsed.zoom) : 0;
+  // in pixels: a degree of latitude covers more of them away from the equator
+  const perPixel = MultiMapGeo.degreesPerPixel(state.zoom);
+  const movedPx = Math.hypot(MultiMapGeo.lngDistance(state.lng, parsed.lng) / perPixel, // 180° meridian included
+    (state.lat - parsed.lat) / perPixel / Math.max(0.05, Math.cos(state.lat * Math.PI / 180)));
+  // Beyond the common maximum, the map is brought back to it by realignIfNeeded
+  const zoomDiff = parsed.zoom ? Math.abs(state.zoom - MultiMapGeo.clampZoom(parsed.zoom)) : 0;
 
-  // Seuil adaptatif selon le niveau de zoom : à zoom élevé (16), ~0.00005° (~5m).
-  // À faible zoom (2-5), le seuil s'adapte à la résolution des pixels pour éviter les micro-oscillations entre projections.
-  const coordThreshold = Math.max(0.00005, 360 / Math.pow(2, state.zoom + 8));
-  const zoomThreshold = 0.25;
+  // Just above the rounding of the sites (0.1): a larger threshold lost the end of smooth zooms
+  const zoomThreshold = 0.06;
 
-  const moved = latDiff > coordThreshold || lngDiff > coordThreshold || zoomDiff > zoomThreshold;
+  const moved = movedPx > 1 || zoomDiff > zoomThreshold;
 
   // Bascule de couche depuis l'interface native d'une carte (ex : Satellite dans Bing, Apple, Yandex).
   // Traitée même sans déplacement, mais seulement si l'URL porte explicitement le paramètre de couche.
   const layerChanged = Boolean(parsed.layer) && parsed.layerExplicit !== false && parsed.layer !== state.layer;
 
   if (moved || layerChanged) {
+    deferredOrders.delete(sourceProvider.id);
     if (moved) {
       Object.assign(state, MultiMapGeo.normalizeView(parsed, state.zoom));
 
@@ -1018,6 +1309,7 @@ function handleReportedView(sourceProvider, parsed) {
     if (layerChanged) {
       logEvent(sourceProvider.id, 'LAYER_DETECT', `Layer switched from the site's own interface: ${parsed.layer}`);
       setGlobalLayer(parsed.layer, false);
+      lastAppliedView.set(sourceProvider.id, snapshotView());
     }
 
     updateCoordsUI();
@@ -1033,8 +1325,19 @@ function handleReportedView(sourceProvider, parsed) {
  * suivi en direct). options.live : sync intermédiaire pendant un geste (ni log ni toast).
  * options.force : appliquer même si la sync est en pause (bouton de couche global).
  */
+const lastOrder = new Map(); // id -> number of the last view sent to this map
+let orderCount = 0;
 function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {}) {
   if (!state.isSyncActive && !options.force) return;
+
+  // Zoom commun entier si une carte visible ne sait pas afficher de zoom décimal (fin de geste).
+  // The common zoom has then changed: every map is concerned, even if the order was for some of them.
+  if (!options.live && snapZoomIfNeeded(sourceProviderId) && onlyIds) {
+    const wanted = onlyIds;
+    onlyIds = followedMaps()
+      .filter((p) => wanted.includes(p.id) || (p.id !== state.lastInteractedProvider && needsRealignment(p)))
+      .map((p) => p.id);
+  }
 
   const targetProviders = PROVIDERS.filter((p) =>
     p.id !== sourceProviderId // Ne pas ré-impacter la carte source
@@ -1044,27 +1347,38 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     && !state.lockedPanes.has(p.id) // F3 : panneau désynchronisé
   );
 
-  // Zoom commun entier si une carte visible ne sait pas afficher de zoom décimal (fin de geste)
-  if (!options.live) snapZoomIfNeeded(sourceProviderId);
-
   // La carte source est, par définition, déjà à la position courante
-  if (sourceProviderId) lastAppliedView.set(sourceProviderId, snapshotView());
+  // (its layer stays the one it shows: a layer change may be waiting for the end of its gesture)
+  if (sourceProviderId) {
+    const previous = lastAppliedView.get(sourceProviderId);
+    lastAppliedView.set(sourceProviderId, { ...snapshotView(), layer: previous ? previous.layer : state.layer });
+    if (previous && previous.layer !== state.layer) deferOrder(sourceProviderId);
+  }
   if (targetProviders.length === 0) return;
 
-  const targets = targetProviders.map((p) => p.name).join(', ');
+  targetProviders.filter((p) => isBeingHandled(p.id)).forEach((p) => deferOrder(p.id));
+  const targets = targetProviders.filter((p) => !isBeingHandled(p.id)).map((p) => p.name).join(', ');
   if (!options.live) logEvent('sync', 'SYNC_DISPATCH', `Source <strong>${sourceProviderId || 'Global'}</strong> → <span class="highlight">${targets}</span> at [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${formatZoom(state.zoom)})`);
 
-  targetProviders.forEach((p) => {
+  targetProviders.filter((p) => !isBeingHandled(p.id)).forEach((p) => {
     const wv = webviews.get(p.id);
-    const targetUrl = providerUrl(p);
+    const targetUrl = options.attempt ? freshUrl(p) : providerUrl(p);
     const previousView = lastAppliedView.get(p.id);
-    lastAppliedView.set(p.id, snapshotView());
-    // F9 : zoom décimal conservé pour les cartes qui l'acceptent, entier sinon
-    const sentZoom = supportsFractionalZoom(p) ? MultiMapGeo.urlZoomFine(state.zoom) : MultiMapGeo.urlZoom(state.zoom);
-    markPending(p.id, sentZoom); // les URL de cette carte sont ignorées jusqu'à l'écho attendu
+    // F9 : zoom décimal conservé pour les cartes qui l'acceptent, entier sinon. During a gesture, the
+    // maps that can follow it live do so without rounding.
+    const sentZoom = options.live && supportsFractionalZoom(p) ? MultiMapGeo.urlZoomFine(state.zoom) : commonZoom();
+    lastAppliedView.set(p.id, { ...snapshotView(), zoom: sentZoom });
+    keptOwnZoom.delete(p.id);
+    untouched.add(p.id);
+    const order = ++orderCount;
+    lastOrder.set(p.id, order);
+    markPending(p.id, sentZoom, options.attempt); // les URL de cette carte sont ignorées jusqu'à l'écho attendu
 
     // Un changement de couche passe toujours par l'URL (les API in-page ne gèrent que centre/zoom, B4)
-    const layerChanged = !previousView || previousView.layer !== state.layer;
+    // The layer may also have been changed on the site itself while the map was not followed
+    const shown = shownView(p);
+    const layerChanged = !previousView || previousView.layer !== state.layer
+      || Boolean(shown && shown.layerExplicit && shown.layer !== state.layer);
 
     // Site qui mémorise la couche dans son stockage (Google) : le preload le purge avant un retour
     // en Plan (les messages IPC sont traités dans l'ordre, donc avant la navigation ci-dessous).
@@ -1074,7 +1388,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
 
     // P1 : chemin sans rechargement si le fournisseur en propose un, repli sur l'URL sinon
     // A page being replaced would run the script and then disappear: use the URL
-    const script = !layerChanged && !navigating.has(p.id) && typeof p.applyViewScript === 'function'
+    const script = !layerChanged && !navigating.has(p.id) && !isPageComing(wv) && typeof p.applyViewScript === 'function'
       ? p.applyViewScript({ lat: state.lat, lng: state.lng, zoom: sentZoom })
       : null;
 
@@ -1083,7 +1397,8 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
       if (layerChanged && !p.localPage && p.supportsSatellite !== false) navigating.add(p.id);
       navigateWebview(wv, targetUrl);
     } else {
-      wv.executeJavaScript(script).then((result) => {
+      // executeJavaScript throws, instead of rejecting, while the webview is not ready
+      new Promise((resolve) => resolve(wv.executeJavaScript(script))).then((result) => {
         // Le script renvoie true / false, ou { ok, offsetX, offsetY } quand il mesure l'écart entre
         // le centre de sa zone de carte et celui du panneau (Bing)
         const handled = result === true || Boolean(result && result.ok);
@@ -1091,10 +1406,11 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
           setReportedOffset(p, result.offsetX, result.offsetY, 'map area measured');
         }
         reportFastPath(p, handled);
-        if (!handled) navigateWebview(wv, targetUrl);
+        // The answer comes later: a newer order must not be overwritten by this one
+        if (!handled && lastOrder.get(p.id) === order) navigateWebview(wv, targetUrl);
       }).catch(() => {
         reportFastPath(p, false);
-        navigateWebview(wv, targetUrl);
+        if (lastOrder.get(p.id) === order) navigateWebview(wv, targetUrl);
       });
     }
   });
@@ -1105,14 +1421,57 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
 }
 
 // Navigation d'une webview vers une URL : via le preload invité, avec repli sur loadURL
+// Orders sent in quick succession are merged, the last one wins: a request cancelled by the next one
+// can leave its URL unanswered for a long time, and the map stuck when it is asked for again (Google).
+const NAVIGATION_MERGE_MS = 40;
+const queuedNavigations = new Map(); // webview -> url
 function navigateWebview(wv, url) {
+  const queued = queuedNavigations.has(wv);
+  queuedNavigations.set(wv, url);
+  if (queued) return;
+  setTimeout(() => {
+    const last = queuedNavigations.get(wv);
+    queuedNavigations.delete(wv);
+    // The user may have taken the map meanwhile: its page must not disappear under the mouse
+    const provider = PROVIDERS.find((p) => webviews.get(p.id) === wv);
+    if (provider && isBeingHandled(provider.id)) {
+      pendingSync.delete(provider.id);
+      deferOrder(provider.id);
+      return;
+    }
+    navigateNow(wv, last);
+  }, NAVIGATION_MERGE_MS);
+}
+
+const lastSentUrl = new Map(); // id -> last address asked for
+const sentPageLoaded = new Set(); // ids whose page has loaded since then
+const unansweredOrders = new Set(); // ids with an order sent since their page last loaded
+const requested = new Map(); // webview -> { url, at }, until the page answers
+function isPageComing(wv) {
+  const last = requested.get(wv);
+  return queuedNavigations.has(wv) || Boolean(last && Date.now() - last.at < PENDING_TIMEOUT_MS);
+}
+
+function navigateNow(wv, url) {
+  // Asking again for a page that is already on its way would only cancel and restart it
+  const last = requested.get(wv);
+  const coming = Boolean(last && Date.now() - last.at < PENDING_TIMEOUT_MS);
+  if (coming && last.url === url) return;
+  const replacing = coming;
+  requested.set(wv, { url, at: Date.now() });
+  for (const [id, w] of webviews) {
+    if (w !== wv) continue;
+    lastSentUrl.set(id, url);
+    sentPageLoaded.delete(id);
+    unansweredOrders.add(id);
+  }
   try {
-    wv.send('update-url', url);
+    wv.send('update-url', url, replacing);
   } catch (e) {
-    if (wv.loadURL) {
+    try {
       wv.loadURL(url).catch(() => {});
-    } else {
-      wv.src = url;
+    } catch (notReady) {
+      wv.src = url; // works before the first page is ready
     }
   }
 }
@@ -1123,6 +1482,7 @@ function navigateWebview(wv, url) {
 function setGlobalLayer(newLayer, triggerSync = true) {
   if (state.layer === newLayer && !triggerSync) return;
   state.layer = newLayer;
+  realignments.clear(); // every user action gets all the attempts
 
   if (newLayer === 'satellite') {
     elements.btnLayerSatellite.classList.add('active');
@@ -1202,10 +1562,10 @@ function updatePanesVisibility() {
   // B3 : les panneaux qui redeviennent visibles peuvent afficher une position périmée
   const stale = allPanes
     .map((p) => p.dataset.providerId)
-    .filter((id) => wasHidden.has(id) && isPaneVisible(id) && viewDiffersFromState(lastAppliedView.get(id)));
-  if (stale.length > 0) {
-    logEvent('sync', 'RESYNC_VISIBLE', `Panes visible again, to be synced: <strong>${stale.join(', ')}</strong>`);
-    synchronizeViews(null, stale);
+    .filter((id) => wasHidden.has(id) && isPaneVisible(id) && webviews.has(id));
+  const realigned = realignNow(stale);
+  if (realigned.length > 0) {
+    logEvent('sync', 'RESYNC_VISIBLE', `Panes visible again, to be synced: <strong>${realigned.join(', ')}</strong>`);
   }
 }
 
@@ -1424,6 +1784,7 @@ function renderSearchResults(results) {
 
 function jumpToCoordinates(lat, lng, zoom = 16) {
   Object.assign(state, MultiMapGeo.normalizeView({ lat, lng, zoom }));
+  realignments.clear();
   state.lastInteractedProvider = null; // Réinitialise la carte maîtresse lors d'un saut global
   updateCoordsUI();
   synchronizeViews(null);
@@ -1732,18 +2093,23 @@ function showToast(message) {
 /* ==========================================================================
    ÉCOUTEURS D'ÉVÉNEMENTS GÉNÉRAUX
    ========================================================================== */
+function toggleSync() {
+  state.isSyncActive = !state.isSyncActive;
+  updateSyncButton();
+  logEvent('sync', 'SYNC_TOGGLE', `Automatic synchronization ${state.isSyncActive ? 'ON' : 'PAUSED'}`);
+  showToast(state.isSyncActive ? 'Synchronization on' : 'Synchronization paused');
+  if (state.isSyncActive) {
+    realignNow(PROVIDERS.map((p) => p.id));
+  }
+}
+
 function setupEventListeners() {
   // Changement de calque (Plan / Satellite)
   elements.btnLayerMap.addEventListener('click', () => setGlobalLayer('map', true));
   elements.btnLayerSatellite.addEventListener('click', () => setGlobalLayer('satellite', true));
 
   // Bascule du statut de synchronisation
-  elements.btnToggleSync.addEventListener('click', () => {
-    state.isSyncActive = !state.isSyncActive;
-    updateSyncButton();
-    logEvent('sync', 'SYNC_TOGGLE', `Automatic synchronization ${state.isSyncActive ? 'ON' : 'PAUSED'}`);
-    showToast(state.isSyncActive ? 'Synchronization on' : 'Synchronization paused');
-  });
+  elements.btnToggleSync.addEventListener('click', toggleSync);
 
   // Curseur miroir (F8)
   elements.btnToggleMirror.addEventListener('click', () => {
@@ -1751,6 +2117,7 @@ function setupEventListeners() {
     logEvent('system', 'MIRROR_CURSOR', `Mirror cursor: ${state.mirrorCursor ? 'ON' : 'OFF'}`);
     showToast(state.mirrorCursor ? 'Mirror cursor on' : 'Mirror cursor off');
   });
+
 
   // "Map only" mode
   elements.btnToggleMapOnly.addEventListener('click', () => {
@@ -1831,7 +2198,7 @@ function setupEventListeners() {
 
   // Recharger tout
   elements.btnReloadAll.addEventListener('click', () => {
-    webviews.forEach((wv) => wv.reload());
+    PROVIDERS.filter((p) => webviews.has(p.id)).forEach(reloadMap);
     logEvent('system', 'RELOAD_ALL', 'All maps reloaded.');
     showToast('Reloading all maps');
   });

@@ -30,6 +30,15 @@ const MultiMapGeo = (() => {
     zoom: clampZoom(Number.isFinite(zoom) && zoom > 0 ? zoom : defaultZoom)
   });
 
+  // Same for a view displayed by a site, which can go beyond the common limits: clamping it here would
+  // hide the difference. Never 0, which means "unknown zoom" in comparisons.
+  const MIN_READ_ZOOM = 0.01;
+  const MAX_READ_ZOOM = 24;
+  const normalizeReading = (view) => ({
+    ...normalizeView(view),
+    zoom: Number.isFinite(view.zoom) ? Math.max(MIN_READ_ZOOM, Math.min(MAX_READ_ZOOM, view.zoom)) : 16
+  });
+
   // Écart de longitude le plus court (franchissement du méridien 180° compris)
   const lngDistance = (a, b) => {
     const d = Math.abs(a - b) % 360;
@@ -225,7 +234,7 @@ const MultiMapGeo = (() => {
   };
 
   return {
-    MAX_LAT, MIN_ZOOM, MAX_ZOOM, clampLat, wrapLng, clampZoom, urlZoom, urlZoomFine, normalizeView, lngDistance,
+    MAX_LAT, MIN_ZOOM, MAX_ZOOM, clampLat, wrapLng, clampZoom, urlZoom, urlZoomFine, normalizeView, normalizeReading, MIN_READ_ZOOM, MAX_READ_ZOOM, lngDistance,
     degreesPerPixel, shiftLngByPixels, lngDeltaInPixels, shiftByPixels,
     formatDMS, COPY_FORMATS, parseCoordinates, bookmarksToGeoJSON, geoJSONToBookmarks
   };

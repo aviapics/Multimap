@@ -104,7 +104,7 @@ window.addEventListener('pointermove', (e) => {
   const now = Date.now();
   if (now - lastPointerSent < 40) return;
   lastPointerSent = now;
-  ipcRenderer.sendToHost('pointer-pos', e.clientX, e.clientY, window.innerWidth, window.innerHeight);
+  ipcRenderer.sendToHost('pointer-pos', e.clientX, e.clientY, window.innerWidth, window.innerHeight, e.buttons > 0);
 }, { capture: true, passive: true });
 document.addEventListener('mouseleave', () => ipcRenderer.sendToHost('pointer-leave'), { passive: true });
 window.addEventListener('blur', () => ipcRenderer.sendToHost('pointer-leave'));
@@ -190,8 +190,9 @@ ipcRenderer.on('set-layer', (event, targetLayer) => {
   }
 });
 
-ipcRenderer.on('update-url', (event, newUrl) => {
-  if (window.location.href === newUrl) return;
+// force: another page is on its way, which must be replaced even if the current address is the right one
+ipcRenderer.on('update-url', (event, newUrl, force) => {
+  if (window.location.href === newUrl && !force) return;
 
   try {
     const currentBase = window.location.href.split('#')[0];

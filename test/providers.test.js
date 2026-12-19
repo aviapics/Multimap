@@ -112,6 +112,16 @@ describe('Google : formats d\'URL réels', () => {
   });
 });
 
+test('Google: Street View and photos are not read as a map', () => {
+  const at = 'https://www.google.com/maps/@48.8583736,2.2922926';
+  for (const end of ['3a,75y,30.5h,90t/data=!3m7!1e1!3m5!1sAbC!2e0', '3a,75y,90t/data=!3m8!1e2!3m6!1sAbC', '3a,75y,90t/data=!3m7!1e1!3m5!1sAbC!2e0!5m1!1e3']) {
+    assert.equal(byId.google.parseUrl(`${at},${end}`), null, end);
+  }
+  const tilted = byId.google.parseUrl(`${at},850a,35y,12.3h,60.5t/data=!3m1!1e3`);
+  assert.equal(tilted.layer, 'satellite');
+  assert.ok(Math.abs(tilted.zoom - 16) < 0.1);
+});
+
 describe('Bing : formats d\'URL réels', () => {
   const b = byId.bing;
 
@@ -516,4 +526,57 @@ test('buildMapOnlyCss: rules depend on the attribute and on the presence of the 
   assert.match(rules[0], /:not\(:is\(#m canvas, \.legal, #m, #m canvas \*, \.legal \*\)\) \{ visibility: hidden !important; \}/);
   assert.match(rules[2], /:is\(header\) \{ display: none !important; \}/);
   assert.equal(buildMapOnlyCss({ map: 'canvas' }).split('\n').length, 2);
+});
+
+describe('Apple: panel margin and direct read', () => {
+  const vm = require('node:vm');
+
+  function createMap() {
+    const map = {
+      margin: { top: 0, right: 0, bottom: 276, left: 0 },
+      element: { clientWidth: 1024 },
+      center: { latitude: 48.8584, longitude: 2.2945 },
+      region: { span: { longitudeDelta: 360 * 1024 / (256 * 2 ** 15) } },
+      setPadding(p) { this.margin = p; return this; }
+    };
+    Object.defineProperty(Object.setPrototypeOf(map, {}), 'padding', { configurable: true, get() { return this.margin; }, set(p) { this.margin = p; } });
+    return map;
+  }
+  const page = (map) => withWindow({
+    mapkit: { maps: map ? [map] : [], Padding: function (top, right, bottom, left) { Object.assign(this, { top, right, bottom, left }); } },
+    setInterval: (fn) => { for (let i = 0; i < 60; i++) setImmediate(fn); return 1; },
+    clearInterval() {}
+  });
+  const withWindow = (globals) => {
+    const ctx = vm.createContext(globals);
+    ctx.window = ctx;
+    return ctx;
+  };
+
+  test('the margin is removed and the site cannot set it again, by property or method', async () => {
+    const map = createMap();
+    const info = await vm.runInContext(byId.apple.guestScript, page(map));
+    assert.equal(info.realign, true);
+    assert.equal(map.margin.bottom, 0);
+    map.padding = { bottom: 90 };
+    map.setPadding({ bottom: 90 });
+    assert.equal(map.margin.bottom, 0);
+  });
+
+  test('map never found: gives up without realigning', async () => {
+    const info = await vm.runInContext(byId.apple.guestScript, page(null));
+    assert.equal(info.realign, false);
+  });
+
+  test('readViewScript: center and zoom, null when there is no map', () => {
+    const read = vm.runInContext(byId.apple.readViewScript, page(createMap()));
+    assert.equal(read.lat, 48.8584);
+    assert.ok(Math.abs(read.zoom - 15) < 1e-9);
+    assert.equal(vm.runInContext(byId.apple.readViewScript, page(null)), null);
+  });
+});
+
+test('mapOnly: Yandex targets the container shared by Plan and Satellite, Leaflet maps stay draggable', () => {
+  assert.equal(byId.yandex.mapOnly.map, '.ymaps3x0--map');
+  for (const id of ['osm', 'ign', 'esri', 'sentinel2']) assert.equal(byId[id].mapOnly.hitArea, '.leaflet-container', id);
 });

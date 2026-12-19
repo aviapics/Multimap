@@ -46,6 +46,7 @@ function loadScripts(files) {
       body: fakeElement()
     },
     navigator: {},
+    ResizeObserver: function () { return { observe() {} }; },
     addEventListener() {},
     DOMParser: function () { return { parseFromString: () => ({ body: { textContent: '' } }) }; }
   };
