@@ -24,6 +24,7 @@ const state = {
   lastInteractedProvider: null,
   crosshairVisible: false,
   mirrorCursor: false, // F8
+  mapOnly: true, // hide the sites' own interface (on by default)
   duoPanes: loadPaneSlots('duo'),   // cartes des modes Duo (F2), dans l'ordre des emplacements
   gridPanes: loadPaneSlots('grid'), // cartes de la grille 2×2 (F4 : 5 fournisseurs pour 4 places)
   lockedPanes: new Set(), // cartes temporairement sorties de la synchronisation (F3)
@@ -47,6 +48,7 @@ const elements = {
   syncStatusText: document.getElementById('syncStatusText'),
   btnToggleCrosshair: document.getElementById('btnToggleCrosshair'),
   btnToggleMirror: document.getElementById('btnToggleMirror'),
+  btnToggleMapOnly: document.getElementById('btnToggleMapOnly'),
   globalSearchInput: document.getElementById('globalSearchInput'),
   searchResultsDropdown: document.getElementById('searchResultsDropdown'),
   searchSpinner: document.getElementById('searchSpinner'),
@@ -680,7 +682,41 @@ function calibrateFromGuest(provider, info) {
   if (measured > 50 && measured < 800) setReportedOffset(provider, -measured, 0, 'repli du volet');
 }
 
+/* --------------------------------------------------------------------------
+   "Map only" mode: hides the sites' own interface (mapOnly in providers.js)
+   -------------------------------------------------------------------------- */
+// The stylesheet is inserted at each page load; this only toggles the attribute it depends on.
+// The resize event lets the map fill the space released by collapsed bars.
+function applyMapOnlyAttribute(wv) {
+  return wv.executeJavaScript(`
+    document.documentElement.toggleAttribute('${MAP_ONLY_ATTRIBUTE}', ${state.mapOnly});
+    window.dispatchEvent(new Event('resize'));
+    true`);
+}
+
+function setMapOnly(enabled) {
+  state.mapOnly = enabled;
+  elements.btnToggleMapOnly.classList.toggle('active', enabled);
+  PROVIDERS.forEach((p) => {
+    const wv = webviews.get(p.id);
+    if (!wv || !p.mapOnly) return;
+    // executeJavaScript throws while the webview is not ready: dom-ready will apply the state
+    try {
+      applyMapOnlyAttribute(wv).then(async () => {
+        if (!p.mapOnly.collapse) return;
+        // The map area was resized: measure its center again (Bing), then realign the map
+        if (p.guestScript) calibrateFromGuest(p, (await wv.executeJavaScript(p.guestScript)) || {});
+        synchronizeViews(null, [p.id]);
+      }).catch(() => {});
+    } catch (e) {}
+  });
+}
+
 function applyGuestCustomizations(wv, provider) {
+  if (provider.mapOnly) {
+    wv.insertCSS(buildMapOnlyCss(provider.mapOnly)).catch(() => {});
+    applyMapOnlyAttribute(wv).catch(() => {});
+  }
   if (provider.guestCss) {
     wv.insertCSS(provider.guestCss).catch(() => {});
   }
@@ -1514,6 +1550,7 @@ function loadSession() {
     if (typeof saved.isSyncActive === 'boolean') state.isSyncActive = saved.isSyncActive;
     if (typeof saved.crosshairVisible === 'boolean') state.crosshairVisible = saved.crosshairVisible;
     if (typeof saved.mirrorCursor === 'boolean') state.mirrorCursor = saved.mirrorCursor;
+    if (typeof saved.mapOnly === 'boolean') state.mapOnly = saved.mapOnly;
   } catch (e) {}
 }
 
@@ -1522,7 +1559,8 @@ function saveSession() {
   const json = JSON.stringify({
     lat: state.lat, lng: state.lng, zoom: state.zoom, layer: state.layer,
     currentLayout: state.currentLayout, activeTabId: state.activeTabId,
-    isSyncActive: state.isSyncActive, crosshairVisible: state.crosshairVisible, mirrorCursor: state.mirrorCursor
+    isSyncActive: state.isSyncActive, crosshairVisible: state.crosshairVisible, mirrorCursor: state.mirrorCursor,
+    mapOnly: state.mapOnly
   });
   if (json === lastSavedSession) return;
   try {
@@ -1538,6 +1576,7 @@ function applyRestoredStateToUI() {
   updateSyncButton();
   elements.btnToggleCrosshair.classList.toggle('active', state.crosshairVisible);
   elements.btnToggleMirror.classList.toggle('active', state.mirrorCursor);
+  elements.btnToggleMapOnly.classList.toggle('active', state.mapOnly);
   document.querySelectorAll('.tab-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.id === state.activeTabId));
 }
 
@@ -1635,6 +1674,13 @@ function setupEventListeners() {
     setMirrorCursor(!state.mirrorCursor);
     logEvent('system', 'MIRROR_CURSOR', `Curseur miroir : ${state.mirrorCursor ? 'ACTIVÉ' : 'DÉSACTIVÉ'}`);
     showToast(state.mirrorCursor ? 'Curseur miroir activé' : 'Curseur miroir désactivé');
+  });
+
+  // "Map only" mode
+  elements.btnToggleMapOnly.addEventListener('click', () => {
+    setMapOnly(!state.mapOnly);
+    logEvent('system', 'MAP_ONLY', `Carte seule : ${state.mapOnly ? 'ACTIVÉ' : 'DÉSACTIVÉ'}`);
+    showToast(state.mapOnly ? 'Carte seule : interface des sites masquée' : 'Interface des sites affichée');
   });
 
   // Réticule central

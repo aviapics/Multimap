@@ -23,6 +23,12 @@ const Geo = (typeof module !== 'undefined' && typeof require === 'function') ? r
  *  - fractionalZoom : la carte accepte un zoom décimal (URL ou applyViewScript) ; sinon zoom entier (F9)
  *  - resetStorageOnLayerChange : purger le stockage du site avant un changement de couche
  *    (Google mémorise le mode satellite et le restaure sinon)
+ *  - mapOnly: "map only" mode, see buildMapOnlyCss. { map, keep, collapse, reveal }:
+ *      map      : selector of the map surface; nothing is hidden while it is absent from the page
+ *                 (consent page, captcha, loading)
+ *      keep     : selectors left visible: attribution (required by the terms of use), cookie banners
+ *      collapse : selectors removed from the layout, for bars that reserve space above the map
+ *      reveal   : kept elements that the site itself fades out in small panes (Apple legal links)
  */
 
 /*
@@ -94,6 +100,30 @@ function googleAltitudeK(distance, zoom, lat) {
   return distance * Math.pow(2, zoom) / googleCosLat(lat);
 }
 
+const MAP_ONLY_ATTRIBUTE = 'data-mm-map-only';
+
+// Local Leaflet page (IGN, Esri, Sentinel-2) and openstreetmap.org
+const LEAFLET_MAP_ONLY = { map: '.leaflet-map-pane', keep: ['.leaflet-control-attribution'] };
+
+/**
+ * CSS of the "map only" mode, active while <html> carries MAP_ONLY_ATTRIBUTE.
+ * Everything but the map is hidden, instead of listing each site's buttons (they change too often).
+ * visibility keeps the page layout unchanged, hence the calibrated center offsets, and hidden
+ * elements no longer catch clicks.
+ */
+function buildMapOnlyCss({ map, keep = [], collapse = [], reveal = [] }) {
+  const root = `html[${MAP_ONLY_ATTRIBUTE}]:has(${map})`;
+  const visible = [map, ...keep];
+  const visibleTree = visible.flatMap((s) => [s, `${s} *`]).join(', ');
+  const rules = [
+    `${root} body *:not(:is(${visibleTree})) { visibility: hidden !important; }`,
+    `${root} :is(${visible.join(', ')}) { visibility: visible !important; }`
+  ];
+  if (collapse.length > 0) rules.push(`${root} :is(${collapse.join(', ')}) { display: none !important; }`);
+  if (reveal.length > 0) rules.push(`${root} :is(${reveal.join(', ')}) { opacity: 1 !important; }`);
+  return rules.join('\n');
+}
+
 const PROVIDERS = [
   {
     id: 'google',
@@ -106,6 +136,7 @@ const PROVIDERS = [
     // 17.3z (constaté le 15/11/2026 : rapport d'échelle 2^0,3 avec Esri au même zoom).
     fractionalZoom: (layer) => layer !== 'satellite',
     resetStorageOnLayerChange: true,
+    mapOnly: { map: 'canvas', keep: ['[role="contentinfo"]', 'img[src*="mapslogo"]'] },
     consentSelectors: [
       'button[aria-label="Tout accepter"]',
       'button[aria-label="Accept all"]',
@@ -211,6 +242,7 @@ const PROVIDERS = [
     badge: 'Bing',
     defaultUrl: 'https://www.bing.com/maps?cp=48.8584~2.2945&lvl=16&style=r',
     fractionalZoom: true, // lvl=16.5 et MapLibre jumpTo
+    mapOnly: { map: '#mapContainer .maplibregl-canvas', keep: ['.copyright-widget', '#bnp_container'], collapse: ['#pageHeader'] },
     // Mesure, à chaque chargement, l'écart entre le centre de la zone de carte (sous la barre de
     // recherche) et le centre du panneau : sert à corriger la position rapportée par Bing.
     guestScript: `
@@ -297,6 +329,7 @@ const PROVIDERS = [
     badge: 'Apple',
     defaultUrl: 'https://maps.apple.com/?ll=48.858400,2.294500&z=16&t=m',
     fractionalZoom: true, // via MapKit (setRegionAnimated) ; l'URL reste en zoom entier
+    mapOnly: { map: '.mk-map-view > canvas', keep: ['.mk-map-node-element', '.mw-legal-links'], reveal: ['.mw-legal-links'] },
     getUrl: (lat, lng, zoom, layer) => {
       const z = Geo.urlZoom(zoom);
       const t = layer === 'satellite' ? 'k' : 'm';
@@ -360,6 +393,7 @@ const PROVIDERS = [
     badge: 'Yandex',
     defaultUrl: 'https://yandex.com/maps/?ll=2.294500%2C48.858400&z=16&l=map',
     fractionalZoom: true, // z=16.5
+    mapOnly: { map: '.map-container canvas', keep: ['.app > footer', '.cookie-banner', '.gdpr-popup'] },
     consentSelectors: ['button[data-testid="gdpr-close"]', '.cookie-banner__button', '.gdpr-popup__button'],
     // Replie le volet latéral gauche (recherche) en cliquant sa flèche « ◂ » : un simple masquage CSS
     // laissait la place réservée (~420 px) et décalait le centre de la carte. Le bouton BASCULE le
@@ -440,6 +474,7 @@ const PROVIDERS = [
     badge: 'OSM',
     defaultUrl: 'https://www.openstreetmap.org/#map=16/48.8584/2.2945',
     supportsSatellite: false,
+    mapOnly: { ...LEAFLET_MAP_ONLY, collapse: ['body > header'] },
     getUrl: (lat, lng, zoom) => {
       const z = Geo.urlZoom(zoom); // OSM n'utilise que des zooms entiers
       return `https://www.openstreetmap.org/#map=${z}/${lat.toFixed(6)}/${lng.toFixed(6)}`;
@@ -463,6 +498,7 @@ const PROVIDERS = [
     color: '#2E7D32',
     badge: 'IGN',
     localPage: true,
+    mapOnly: LEAFLET_MAP_ONLY,
     fractionalZoom: true,
     defaultUrl: tilePageUrl('ign', 48.8584, 2.2945, 16, 'map'),
     getUrl: (lat, lng, zoom, layer) => tilePageUrl('ign', lat, lng, zoom, layer),
@@ -477,6 +513,7 @@ const PROVIDERS = [
     color: '#0079C1',
     badge: 'Esri',
     localPage: true,
+    mapOnly: LEAFLET_MAP_ONLY,
     fractionalZoom: true,
     defaultUrl: tilePageUrl('esri', 48.8584, 2.2945, 16, 'map'),
     getUrl: (lat, lng, zoom, layer) => tilePageUrl('esri', lat, lng, zoom, layer),
@@ -492,6 +529,7 @@ const PROVIDERS = [
     color: '#1B5E9E',
     badge: 'S2',
     localPage: true,
+    mapOnly: LEAFLET_MAP_ONLY,
     imageryOnly: true,
     fractionalZoom: true,
     defaultUrl: tilePageUrl('s2', 48.8584, 2.2945, 13, 'satellite'),
@@ -502,5 +540,5 @@ const PROVIDERS = [
 ];
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { PROVIDERS, googleAltitudeK, GOOGLE_ALTITUDE_K };
+  module.exports = { PROVIDERS, MAP_ONLY_ATTRIBUTE, buildMapOnlyCss, googleAltitudeK, GOOGLE_ALTITUDE_K };
 }

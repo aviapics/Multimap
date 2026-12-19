@@ -26,9 +26,10 @@ Application de bureau (Electron) qui affiche et synchronise simultanément **Goo
   - `geo:` URIs, full Google Maps and OpenStreetMap links (shortened links are not supported)
 - **Réticule** au centre de chaque carte, pour comparer l'alignement au pixel près.
 - **Curseur miroir** (🖱️) : un point indique sur les autres cartes l'endroit survolé.
+- **Map only** (🖼️): hides each site's own interface (search box, buttons, panels) and keeps the map and its copyright notices. Place names and shops drawn inside the map itself remain. Place cards, Street View, directions and sign-in are not reachable while it is on.
 - **Favoris** : lieux préconfigurés, ajout de la position courante, renommage (✎) et suppression (✕) au survol, **export / import GeoJSON**.
 - **Copie des coordonnées** : clic sur le badge `lat, lng` ; **clic droit** pour les autres formats (degrés-minutes-secondes, lien Google Maps, lien OpenStreetMap, URI `geo:`).
-- **Session mémorisée** : position, zoom, couche, disposition, carte affichée, sync et réticule sont restaurés au lancement.
+- **Session mémorisée** : position, zoom, couche, disposition, carte affichée, sync, réticule et mode carte seule sont restaurés au lancement.
 - **Volet latéral de Yandex** replié automatiquement pour que la carte occupe tout son panneau.
 - **Console d'événements** (Ctrl+L) : mouvements, synchronisations, chargements — utile pour diagnostiquer.
 

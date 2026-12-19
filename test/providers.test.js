@@ -6,7 +6,7 @@
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { PROVIDERS } = require('../src/providers.js');
+const { PROVIDERS, MAP_ONLY_ATTRIBUTE, buildMapOnlyCss } = require('../src/providers.js');
 
 const byId = Object.fromEntries(PROVIDERS.map((p) => [p.id, p]));
 
@@ -499,4 +499,21 @@ describe('Google : zoom décimal en Plan, entier en Satellite', () => {
     assert.match(g.getUrl(44.684569, 33.553176, 17.3, 'satellite'), /,17z\/data=/);
     assert.match(g.getUrl(44.684569, 33.553176, 17.3, 'map'), /,17\.3z\?/);
   });
+});
+
+test('mapOnly: every provider declares a map surface and keeps its attribution', () => {
+  for (const p of PROVIDERS) {
+    assert.ok(p.mapOnly && p.mapOnly.map, p.id);
+    assert.ok(p.mapOnly.keep.length > 0, p.id);
+  }
+});
+
+test('buildMapOnlyCss: rules depend on the attribute and on the presence of the map', () => {
+  const css = buildMapOnlyCss({ map: '#m canvas', keep: ['.legal'], collapse: ['header'], reveal: ['.legal'] });
+  const rules = css.split('\n');
+  assert.equal(rules.length, 4);
+  for (const rule of rules) assert.ok(rule.startsWith(`html[${MAP_ONLY_ATTRIBUTE}]:has(#m canvas) `), rule);
+  assert.match(rules[0], /:not\(:is\(#m canvas, #m canvas \*, \.legal, \.legal \*\)\) \{ visibility: hidden !important; \}/);
+  assert.match(rules[2], /:is\(header\) \{ display: none !important; \}/);
+  assert.equal(buildMapOnlyCss({ map: 'canvas' }).split('\n').length, 2);
 });

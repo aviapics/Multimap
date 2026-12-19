@@ -23,6 +23,7 @@
 | 15/11/2026 | F4 (suite) : fonds IGN Géoplateforme (Plan IGN v2, orthophotos) et Esri (Street Map, World Imagery) via une page de carte locale Leaflet | `c8fa249` |
 | 15/11/2026 | Sentinel-2 cloudless (EOX, millésime 2025) en fond satellite mondial ; Google Satellite : calibrage distance → zoom et alignement de toutes les cartes sur un zoom entier quand une carte visible ne gère pas le décimal | `3414783` |
 | 19/12/2026 | Coordinate search: DMS, decimal minutes, hemisphere letters, `geo:` URIs, Google Maps / OpenStreetMap links; recognized position shown as a suggestion | `7ae8fb9` |
+| 19/12/2026 | "Map only" mode, on by default: hides each site's own interface, keeps the map and its copyright notices | _pending_ |
 
 Reste en suspens : Yandex sans rechargement (besoin d'inspecter la page).
 
