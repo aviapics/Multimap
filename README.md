@@ -80,7 +80,7 @@ MultiMap runs on Windows 10 and 11. There is no installer.
 2. On the GitHub page, choose **Code → Download ZIP** and extract the file.
 3. In the extracted folder, double-click **`MultiMap.cmd`**.
 
-The first start downloads what the app needs, which takes a few minutes and about 350 MB of disk space. It then offers to create a desktop shortcut. The next starts are immediate.
+The first start downloads what the app needs, which takes a few minutes and about 400 MB of disk space. It then offers to create a desktop shortcut. The next starts are immediate.
 
 Windows may show a security warning, because the file comes from the Internet and is not signed. Choose **More info → Run anyway**, or **Run**.
 
