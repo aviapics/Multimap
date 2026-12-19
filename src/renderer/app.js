@@ -145,13 +145,13 @@ function togglePaneLock(providerId) {
     pane.classList.toggle('pane-locked', locked);
     const btn = pane.querySelector('.btn-pane-lock');
     btn.textContent = locked ? '🔒' : '🔓';
-    btn.title = locked ? 'Resynchroniser cette carte' : 'Désynchroniser temporairement cette carte';
+    btn.title = locked ? 'Sync this map again' : 'Temporarily unsync this map';
   }
 
   logEvent(providerId, locked ? 'PANE_LOCK' : 'PANE_UNLOCK', locked
-    ? `<strong>${provider.name}</strong> désynchronisée : elle ne suit plus et ne pilote plus les autres cartes.`
-    : `<strong>${provider.name}</strong> resynchronisée.`);
-  showToast(locked ? `${provider.name} désynchronisée` : `${provider.name} resynchronisée`);
+    ? `<strong>${provider.name}</strong> unsynced: it no longer follows nor drives the other maps.`
+    : `<strong>${provider.name}</strong> synced again.`);
+  showToast(locked ? `${provider.name} unsynced` : `${provider.name} synced again`);
 
   if (!locked && viewDiffersFromState(lastAppliedView.get(providerId))) {
     synchronizeViews(null, [providerId]);
@@ -197,7 +197,7 @@ function assignPaneSlot(currentId, newId) {
   if (otherSlot >= 0) slots[otherSlot] = currentId;
   slots[slot] = newId;
   savePaneSlots(kind);
-  logEvent('system', 'PANE_SELECT', `${kind === 'duo' ? 'Mode Duo' : 'Grille'} : <strong>${slots.join(' + ')}</strong>`);
+  logEvent('system', 'PANE_SELECT', `${kind === 'duo' ? 'Duo mode' : 'Grid'}: <strong>${slots.join(' + ')}</strong>`);
   updatePanesVisibility();
 }
 
@@ -254,12 +254,12 @@ function matchesExpectedView(parsed, expected) {
 
 // Signets préconfigurés
 const DEFAULT_BOOKMARKS = [
-  { name: 'Tour Eiffel, Paris', lat: 48.8584, lng: 2.2945, zoom: 16 },
+  { name: 'Eiffel Tower, Paris', lat: 48.8584, lng: 2.2945, zoom: 16 },
   { name: 'Mont-Saint-Michel, France', lat: 48.6360, lng: -1.5115, zoom: 16 },
   { name: 'Times Square, New York', lat: 40.7580, lng: -73.9855, zoom: 16 },
   { name: 'Shibuya Crossing, Tokyo', lat: 35.6595, lng: 139.7005, zoom: 17 },
-  { name: 'Pyramides de Gizeh, Égypte', lat: 29.9792, lng: 31.1342, zoom: 16 },
-  { name: 'Grand Canyon, États-Unis', lat: 36.0544, lng: -112.1401, zoom: 14 }
+  { name: 'Pyramids of Giza, Egypt', lat: 29.9792, lng: 31.1342, zoom: 16 },
+  { name: 'Grand Canyon, USA', lat: 36.0544, lng: -112.1401, zoom: 14 }
 ];
 
 let bookmarks = [];
@@ -291,7 +291,7 @@ function init() {
   // Fin de la période de stabilisation initiale après 2,5s
   setTimeout(() => {
     isStartupGracePeriod = false;
-    logEvent('system', 'STARTUP_READY', 'Période de stabilisation initiale terminée. Synchronisation active.');
+    logEvent('system', 'STARTUP_READY', 'Startup stabilization period over. Synchronization is active.');
   }, 2500);
 
   // Filet de sécurité unique : polling hôte via getURL() (reflète aussi pushState/replaceState).
@@ -311,7 +311,7 @@ function init() {
     });
   }, 250);
 
-  logEvent('system', 'INIT', `MultiMap Desktop initialisé — grille 4 cartes à Paris [${state.lat}, ${state.lng}].`);
+  logEvent('system', 'INIT', `MultiMap Desktop initialized at [${state.lat}, ${state.lng}].`);
 }
 
 /* ==========================================================================
@@ -343,7 +343,7 @@ function logEvent(source, action, message) {
   // Mettre à jour les badges compteurs
   const count = state.logs.length;
   if (elements.logCounter) elements.logCounter.textContent = count;
-  if (elements.logBadge) elements.logBadge.textContent = `${count} événement${count > 1 ? 's' : ''}`;
+  if (elements.logBadge) elements.logBadge.textContent = `${count} event${count === 1 ? '' : 's'}`;
 
   // Affichage immédiat seulement si la console est ouverte (sinon reconstruite à l'ouverture, B7)
   if (state.isLogsOpen && (state.logFilter === 'all' || state.logFilter === source)) {
@@ -388,7 +388,7 @@ function refreshLogsView() {
     : state.logs.filter((l) => l.source === state.logFilter);
 
   if (filtered.length === 0) {
-    elements.logsBody.innerHTML = '<div class="log-empty-state">Aucun événement enregistré pour ce filtre.</div>';
+    elements.logsBody.innerHTML = '<div class="log-empty-state">No event recorded for this filter.</div>';
     return;
   }
 
@@ -408,14 +408,14 @@ function toggleLogsDrawer() {
 function clearAllLogs() {
   state.logs = [];
   if (elements.logCounter) elements.logCounter.textContent = '0';
-  if (elements.logBadge) elements.logBadge.textContent = '0 événements';
+  if (elements.logBadge) elements.logBadge.textContent = '0 events';
   if (elements.logsBody) {
-    elements.logsBody.innerHTML = '<div class="log-empty-state">Console vidée. En attente des prochains événements...</div>';
+    elements.logsBody.innerHTML = '<div class="log-empty-state">Console cleared. Waiting for the next events...</div>';
   }
-  showToast('Journal des logs effacé');
+  showToast('Event log cleared');
 }
 
-function copyTextSafely(text, successMessage = 'Copié dans le presse-papier !') {
+function copyTextSafely(text, successMessage = 'Copied to the clipboard') {
   if (window.multimap && typeof window.multimap.writeClipboard === 'function') {
     window.multimap.writeClipboard(text).then(() => {
       if (successMessage) showToast(successMessage);
@@ -452,7 +452,7 @@ function fallbackCopyText(text, successMessage) {
       showToast(successMessage);
     }
   } catch (err) {
-    showToast('Erreur lors de la copie');
+    showToast('Copy failed');
   }
 }
 
@@ -463,7 +463,7 @@ function htmlToText(html) {
 
 function copyAllLogsToClipboard() {
   if (state.logs.length === 0) {
-    showToast('Aucun log à copier');
+    showToast('No log to copy');
     return;
   }
 
@@ -471,7 +471,7 @@ function copyAllLogsToClipboard() {
     .map((l) => `[${l.time}] [${l.source.toUpperCase()}] [${l.action}] ${htmlToText(l.message)}`)
     .join('\n');
 
-  copyTextSafely(text, `${state.logs.length} logs copiés dans le presse-papier !`);
+  copyTextSafely(text, `${state.logs.length} log entries copied to the clipboard`);
 }
 
 /* ==========================================================================
@@ -510,14 +510,14 @@ function buildPanes() {
       <div class="pane-title-group">
         <span>${p.icon}</span>
         <strong class="pane-title-name">${p.name}</strong>
-        <select class="pane-provider-select" title="Choisir la carte affichée dans ce panneau">
+        <select class="pane-provider-select" title="Choose the map shown in this pane">
           ${PROVIDERS.map((o) => `<option value="${o.id}"${o.id === p.id ? ' selected' : ''}>${o.icon} ${o.name}</option>`).join('')}
         </select>
       </div>
       <div class="pane-actions">
-        <button class="pane-btn btn-pane-lock" title="Désynchroniser temporairement cette carte">🔓</button>
-        <button class="pane-btn btn-pane-reload" title="Recharger cette carte">🔄</button>
-        <button class="pane-btn btn-pane-external" title="Ouvrir dans le navigateur externe">↗</button>
+        <button class="pane-btn btn-pane-lock" title="Temporarily unsync this map">🔓</button>
+        <button class="pane-btn btn-pane-reload" title="Reload this map">🔄</button>
+        <button class="pane-btn btn-pane-external" title="Open in the external browser">↗</button>
       </div>
     `;
 
@@ -575,12 +575,12 @@ function buildPanes() {
     // Boutons de toolbar du pane
     toolbar.querySelector('.btn-pane-reload').addEventListener('click', () => {
       wv.reload();
-      logEvent(p.id, 'RELOAD', `Rechargement manuel demandé pour ${p.name}.`);
+      logEvent(p.id, 'RELOAD', `Manual reload of ${p.name}.`);
     });
 
     toolbar.querySelector('.btn-pane-external').addEventListener('click', () => {
       const currentUrl = wv.getURL ? wv.getURL() : p.getUrl(state.lat, state.lng, state.zoom, state.layer);
-      logEvent(p.id, 'EXTERNAL_OPEN', `Ouverture externe de ${p.name} : ${escapeHtml(currentUrl)}`);
+      logEvent(p.id, 'EXTERNAL_OPEN', `${p.name} opened externally: ${escapeHtml(currentUrl)}`);
       if (window.multimap && window.multimap.openExternal) {
         window.multimap.openExternal(currentUrl);
       }
@@ -627,7 +627,7 @@ function attachWebviewEvents(wv, provider) {
   });
 
   wv.addEventListener('did-finish-load', () => {
-    logEvent(provider.id, 'LOAD_COMPLETE', `Service <strong>${provider.name}</strong> chargé et opérationnel.`);
+    logEvent(provider.id, 'LOAD_COMPLETE', `<strong>${provider.name}</strong> loaded.`);
   });
 }
 
@@ -654,7 +654,7 @@ function setReportedOffset(provider, x, y, reason) {
   const prev = currentReportedOffset(provider);
   reportedOffset.set(provider.id, next);
   if (Math.abs(prev.x - next.x) > 2 || Math.abs(prev.y - next.y) > 2) {
-    logEvent(provider.id, 'OFFSET_CALIBRATION', `Écart centre affiché / position rapportée : x=${next.x} px, y=${next.y} px (${escapeHtml(reason)}).`);
+    logEvent(provider.id, 'OFFSET_CALIBRATION', `Offset between displayed center and reported position: x=${next.x} px, y=${next.y} px (${escapeHtml(reason)}).`);
   }
 }
 
@@ -708,13 +708,13 @@ function correctReportedView(provider, parsed) {
 function calibrateFromGuest(provider, info) {
   // Mesure directe de l'écart (Bing : conteneur MapLibre vs panneau)
   if (Number.isFinite(info.offsetX) && Number.isFinite(info.offsetY)) {
-    setReportedOffset(provider, info.offsetX, info.offsetY, 'mesure de la zone de carte');
+    setReportedOffset(provider, info.offsetX, info.offsetY, 'map area measured');
     return;
   }
   // Yandex : décalage de l'URL au repli du volet (URL avant / après)
   if (!provider.urlCenterShiftPx) return;
-  if (info.clicked === false && info.reason === 'déjà replié') {
-    setReportedOffset(provider, 0, 0, 'volet déjà replié');
+  if (info.clicked === false && info.reason === 'already collapsed') {
+    setReportedOffset(provider, 0, 0, 'sidebar already collapsed');
     return;
   }
   if (!info.clicked || !info.before || !info.after) return;
@@ -722,7 +722,7 @@ function calibrateFromGuest(provider, info) {
   const after = provider.parseUrl(info.after);
   if (!before || !after) return;
   const measured = MultiMapGeo.lngDeltaInPixels(before.lng, after.lng, before.zoom);
-  if (measured > 50 && measured < 800) setReportedOffset(provider, -measured, 0, 'repli du volet');
+  if (measured > 50 && measured < 800) setReportedOffset(provider, -measured, 0, 'sidebar collapsed');
 }
 
 /* --------------------------------------------------------------------------
@@ -813,7 +813,7 @@ function snapZoomIfNeeded(sourceProviderId) {
   const rounded = MultiMapGeo.urlZoom(state.zoom);
   if (Math.abs(state.zoom - rounded) < 0.01) return;
 
-  logEvent('sync', 'ZOOM_SNAP', `Zoom ${formatZoom(state.zoom)} → ${rounded} : <strong>${integerOnly.map((p) => p.name).join(', ')}</strong> n'affiche que des zooms entiers.`);
+  logEvent('sync', 'ZOOM_SNAP', `Zoom ${formatZoom(state.zoom)} → ${rounded}: <strong>${integerOnly.map((p) => p.name).join(', ')}</strong> only supports integer zooms.`);
   state.zoom = rounded;
   updateCoordsUI();
 
@@ -848,7 +848,7 @@ function calibrateAltitude(provider, rawParsed, expected) {
   altitudeK.set(provider.id, { ...current, [unit]: K });
   const before = Math.log2(previous / K); // écart de zoom corrigé
   if (Math.abs(before) > 0.05) {
-    logEvent(provider.id, 'ZOOM_CALIBRATION', `Conversion distance → zoom recalibrée (« ${unit} ») : écart corrigé de ${before > 0 ? '+' : ''}${before.toFixed(2)} zoom.`);
+    logEvent(provider.id, 'ZOOM_CALIBRATION', `Distance → zoom conversion recalibrated ("${unit}"): corrected by ${before > 0 ? '+' : ''}${before.toFixed(2)} zoom.`);
   }
   // Relecture avec la nouvelle constante : l'écho retombe exactement sur le zoom envoyé
   return { ...rawParsed, zoom: MultiMapGeo.clampZoom(Math.log2(K * Math.max(0.08, Math.cos(rawParsed.lat * Math.PI / 180)) / rawParsed.altitude)) };
@@ -939,8 +939,8 @@ function reportFastPath(provider, ok) {
   if (fastPathOk.get(provider.id) === ok) return;
   fastPathOk.set(provider.id, ok);
   logEvent(provider.id, ok ? 'FAST_PATH_OK' : 'FAST_PATH_FAIL', ok
-    ? `<strong>${provider.name}</strong> : synchronisation sans rechargement active (suivi en direct).`
-    : `<strong>${provider.name}</strong> : objet carte introuvable dans la page, repli sur le rechargement.`);
+    ? `<strong>${provider.name}</strong>: reload-free synchronization active (live tracking).`
+    : `<strong>${provider.name}</strong>: map object not found in the page, falling back to reloads.`);
 }
 
 // 1. Ignorer pendant la phase de démarrage ou si la sync est désactivée
@@ -1012,11 +1012,11 @@ function handleReportedView(sourceProvider, parsed) {
     if (moved) {
       Object.assign(state, MultiMapGeo.normalizeView(parsed, state.zoom));
 
-      logEvent(sourceProvider.id, 'MOUVEMENT', `Déplacement vers <span class="highlight">[${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}]</span> (Zoom ${state.zoom}) | Couche: <span class="badge-param">${parsed.layer || state.layer}</span>`);
+      logEvent(sourceProvider.id, 'MOVE', `Moved to <span class="highlight">[${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}]</span> (Zoom ${state.zoom}) | Layer: <span class="badge-param">${parsed.layer || state.layer}</span>`);
     }
 
     if (layerChanged) {
-      logEvent(sourceProvider.id, 'LAYER_DETECT', `Bascule de couche détectée depuis l'interface native : ${parsed.layer}`);
+      logEvent(sourceProvider.id, 'LAYER_DETECT', `Layer switched from the site's own interface: ${parsed.layer}`);
       setGlobalLayer(parsed.layer, false);
     }
 
@@ -1052,7 +1052,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
   if (targetProviders.length === 0) return;
 
   const targets = targetProviders.map((p) => p.name).join(', ');
-  if (!options.live) logEvent('sync', 'SYNC_DISPATCH', `Source <strong>${sourceProviderId || 'Globale'}</strong> → <span class="highlight">${targets}</span> aux coordonnées [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${formatZoom(state.zoom)})`);
+  if (!options.live) logEvent('sync', 'SYNC_DISPATCH', `Source <strong>${sourceProviderId || 'Global'}</strong> → <span class="highlight">${targets}</span> at [${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}] (Zoom ${formatZoom(state.zoom)})`);
 
   targetProviders.forEach((p) => {
     const wv = webviews.get(p.id);
@@ -1088,7 +1088,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
         // le centre de sa zone de carte et celui du panneau (Bing)
         const handled = result === true || Boolean(result && result.ok);
         if (handled && result && Number.isFinite(result.offsetX) && Number.isFinite(result.offsetY)) {
-          setReportedOffset(p, result.offsetX, result.offsetY, 'mesure de la zone de carte');
+          setReportedOffset(p, result.offsetX, result.offsetY, 'map area measured');
         }
         reportFastPath(p, handled);
         if (!handled) navigateWebview(wv, targetUrl);
@@ -1100,7 +1100,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
   });
 
   if (!onlyIds && !options.live) {
-    showToast(`Synchronisé sur ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${formatZoom(state.zoom)})`);
+    showToast(`Synced to ${state.lat.toFixed(4)}, ${state.lng.toFixed(4)} (Zoom ${formatZoom(state.zoom)})`);
   }
 }
 
@@ -1132,14 +1132,14 @@ function setGlobalLayer(newLayer, triggerSync = true) {
     elements.btnLayerSatellite.classList.remove('active');
   }
 
-  logEvent('sync', 'LAYER_SWITCH', `Bascule globale vers le mode <span class="highlight">${newLayer === 'satellite' ? 'IMAGERIE SATELLITE' : 'PLAN VECTORIEL'}</span>`);
+  logEvent('sync', 'LAYER_SWITCH', `All maps switched to <span class="highlight">${newLayer === 'satellite' ? 'SATELLITE' : 'MAP'}</span>`);
 
   if (triggerSync) {
     // Même chemin qu'une sync de position : synchronizeViews voit que la couche diffère de la
     // dernière vue appliquée et passe par l'URL. Les panneaux masqués seront mis à jour quand ils
     // redeviendront visibles (B3).
     synchronizeViews(null, null, { force: true });
-    showToast(`Mode ${newLayer === 'satellite' ? 'Imagerie Satellite' : 'Plan Vectoriel'} activé`);
+    showToast(`${newLayer === 'satellite' ? 'Satellite' : 'Map'} mode on`);
   }
 }
 
@@ -1148,7 +1148,7 @@ function setGlobalLayer(newLayer, triggerSync = true) {
    ========================================================================== */
 function switchActiveTab(tabId) {
   state.activeTabId = tabId;
-  logEvent('system', 'TAB_SELECT', `Affichage de l'onglet <strong>${tabId.toUpperCase()}</strong>`);
+  logEvent('system', 'TAB_SELECT', `Showing tab <strong>${tabId.toUpperCase()}</strong>`);
 
   // Mise à jour de la barre d'onglets
   document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -1165,7 +1165,7 @@ function switchActiveTab(tabId) {
 
 function setLayout(layoutMode) {
   state.currentLayout = layoutMode;
-  logEvent('system', 'LAYOUT_CHANGE', `Changement de disposition : <strong>${layoutMode.toUpperCase()}</strong>`);
+  logEvent('system', 'LAYOUT_CHANGE', `Layout changed: <strong>${layoutMode.toUpperCase()}</strong>`);
 
   // Mise à jour de la classe CSS du conteneur (en conservant l'état du réticule)
   elements.viewsContainer.className = `views-container layout-${layoutMode}${state.crosshairVisible ? ' show-crosshair' : ''}`;
@@ -1204,7 +1204,7 @@ function updatePanesVisibility() {
     .map((p) => p.dataset.providerId)
     .filter((id) => wasHidden.has(id) && isPaneVisible(id) && viewDiffersFromState(lastAppliedView.get(id)));
   if (stale.length > 0) {
-    logEvent('sync', 'RESYNC_VISIBLE', `Panneaux redevenus visibles à resynchroniser : <strong>${stale.join(', ')}</strong>`);
+    logEvent('sync', 'RESYNC_VISIBLE', `Panes visible again, to be synced: <strong>${stale.join(', ')}</strong>`);
     synchronizeViews(null, stale);
   }
 }
@@ -1271,7 +1271,7 @@ function handleSearchInput(e) {
   if (coords && e.key === 'Enter') {
     closeSearchDropdown();
     if (!isInRange(coords)) {
-      showToast('Coordonnées hors plage : latitude entre -90 et 90, longitude entre -180 et 180');
+      showToast('Coordinates out of range: latitude must be within ±90, longitude within ±180');
       return;
     }
     goToCoordinates(coords);
@@ -1310,7 +1310,7 @@ function handleCoordinateInput(e) {
       lon: lng,
       zoom,
       isCoordinates: true,
-      display_name: `Aller à ${lat.toFixed(6)}, ${lng.toFixed(6)} (${MultiMapGeo.formatDMS(lat, lng)})`
+      display_name: `Go to ${lat.toFixed(6)}, ${lng.toFixed(6)} (${MultiMapGeo.formatDMS(lat, lng)})`
     }]);
   } else if (searchResults.some((item) => item.isCoordinates)) {
     searchResults = [];
@@ -1319,7 +1319,7 @@ function handleCoordinateInput(e) {
 }
 
 function goToCoordinates({ lat, lng, zoom }) {
-  logEvent('system', 'COORD_INPUT', `Saisie directe de coordonnées: [${lat}, ${lng}]`);
+  logEvent('system', 'COORD_INPUT', `Coordinates entered: [${lat}, ${lng}]`);
   jumpToCoordinates(lat, lng, zoom || 16);
   closeSearchDropdown();
 }
@@ -1345,7 +1345,7 @@ async function requestSuggestions(query) {
     // Ignorer une réponse devenue obsolète (le champ a changé entre-temps)
     if (elements.globalSearchInput.value.trim() === query) renderSearchResults(results);
   } catch (err) {
-    console.error('[MultiMap] Erreur de recherche :', err);
+    console.error('[MultiMap] Search error:', err);
   } finally {
     suggestInFlight = false;
     elements.searchSpinner.classList.add('hidden');
@@ -1359,21 +1359,21 @@ async function requestSuggestions(query) {
 
 async function executeGeocoding(query) {
   elements.searchSpinner.classList.remove('hidden');
-  logEvent('system', 'GEOCODE_QUERY', `Recherche géocodée pour "${escapeHtml(query)}"`);
+  logEvent('system', 'GEOCODE_QUERY', `Searching for "${escapeHtml(query)}"`);
   try {
     const data = await geocode(query, 1);
     if (data.length > 0) {
       const { lat, lon: lng, display_name: name } = data[0];
-      logEvent('system', 'GEOCODE_RESULT', `Résultat trouvé pour "${escapeHtml(query)}" : [${lat.toFixed(6)}, ${lng.toFixed(6)}] (${escapeHtml(name)})`);
+      logEvent('system', 'GEOCODE_RESULT', `Found "${escapeHtml(query)}": [${lat.toFixed(6)}, ${lng.toFixed(6)}] (${escapeHtml(name)})`);
       jumpToCoordinates(lat, lng, 15);
       closeSearchDropdown();
     } else {
-      logEvent('system', 'GEOCODE_EMPTY', `Aucun résultat pour "${escapeHtml(query)}"`);
-      showToast('Aucun résultat trouvé pour cette recherche.');
+      logEvent('system', 'GEOCODE_EMPTY', `No result for "${escapeHtml(query)}"`);
+      showToast('No result for this search.');
     }
   } catch (err) {
-    console.error('[MultiMap] Erreur géocodage :', err);
-    showToast('Recherche indisponible (réseau ou service Nominatim).');
+    console.error('[MultiMap] Geocoding error:', err);
+    showToast('Search unavailable (network or Nominatim service).');
   } finally {
     elements.searchSpinner.classList.add('hidden');
   }
@@ -1385,7 +1385,7 @@ function pickSearchResult(item) {
     return;
   }
   const shortName = item.display_name.split(',')[0];
-  logEvent('system', 'SUGGESTION_PICK', `Sélection du lieu : ${escapeHtml(shortName)} -> [${item.lat.toFixed(6)}, ${item.lon.toFixed(6)}]`);
+  logEvent('system', 'SUGGESTION_PICK', `Place selected: ${escapeHtml(shortName)} -> [${item.lat.toFixed(6)}, ${item.lon.toFixed(6)}]`);
   jumpToCoordinates(item.lat, item.lon, 15);
   elements.globalSearchInput.value = shortName;
   closeSearchDropdown();
@@ -1450,7 +1450,7 @@ function saveBookmarks() {
   try {
     localStorage.setItem('multimap_bookmarks', JSON.stringify(bookmarks));
   } catch (e) {
-    showToast('Impossible d\'enregistrer les repères');
+    showToast('Bookmarks could not be saved');
   }
 }
 
@@ -1472,7 +1472,7 @@ function renderBookmarksList() {
     zoom.textContent = `z${Math.round(b.zoom)}`;
     const rename = document.createElement('button');
     rename.className = 'bookmark-rename';
-    rename.title = 'Renommer ce repère';
+    rename.title = 'Rename this bookmark';
     rename.textContent = '✎';
     rename.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1481,19 +1481,19 @@ function renderBookmarksList() {
 
     const del = document.createElement('button');
     del.className = 'bookmark-delete';
-    del.title = 'Supprimer ce repère';
+    del.title = 'Delete this bookmark';
     del.textContent = '✕';
     del.addEventListener('click', (e) => {
       e.stopPropagation();
       bookmarks.splice(index, 1);
       saveBookmarks();
       renderBookmarksList();
-      logEvent('system', 'BOOKMARK_DELETE', `Repère supprimé : "${escapeHtml(b.name)}"`);
+      logEvent('system', 'BOOKMARK_DELETE', `Bookmark deleted: "${escapeHtml(b.name)}"`);
     });
 
     item.append(icon, name, zoom, rename, del);
     item.addEventListener('click', () => {
-      logEvent('system', 'BOOKMARK_CLICK', `Chargement du favori : "${escapeHtml(b.name)}" -> [${b.lat}, ${b.lng}] (Zoom ${b.zoom})`);
+      logEvent('system', 'BOOKMARK_CLICK', `Bookmark opened: "${escapeHtml(b.name)}" -> [${b.lat}, ${b.lng}] (Zoom ${b.zoom})`);
       jumpToCoordinates(b.lat, b.lng, b.zoom);
       elements.bookmarksDropdown.classList.add('hidden');
     });
@@ -1513,7 +1513,7 @@ function startBookmarkRename(item, nameSpan, index) {
     done = true;
     const newName = input.value.trim();
     if (commit && newName && newName !== bookmarks[index].name) {
-      logEvent('system', 'BOOKMARK_RENAME', `Repère renommé : "${escapeHtml(bookmarks[index].name)}" → "${escapeHtml(newName)}"`);
+      logEvent('system', 'BOOKMARK_RENAME', `Bookmark renamed: "${escapeHtml(bookmarks[index].name)}" → "${escapeHtml(newName)}"`);
       bookmarks[index].name = newName;
       saveBookmarks();
     }
@@ -1543,13 +1543,13 @@ function exportBookmarks() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  logEvent('system', 'BOOKMARK_EXPORT', `${bookmarks.length} repère(s) exporté(s) en GeoJSON`);
+  logEvent('system', 'BOOKMARK_EXPORT', `${bookmarks.length} bookmark(s) exported as GeoJSON`);
 }
 
 function importBookmarksFromFile(file) {
   if (!file) return;
   if (file.size > 5 * 1024 * 1024) {
-    showToast('Fichier trop volumineux (5 Mo maximum)');
+    showToast('File too large (5 MB maximum)');
     return;
   }
   const reader = new FileReader();
@@ -1558,7 +1558,7 @@ function importBookmarksFromFile(file) {
     try {
       imported = MultiMapGeo.geoJSONToBookmarks(JSON.parse(String(reader.result)));
     } catch (e) {
-      showToast('Fichier illisible : GeoJSON attendu');
+      showToast('Unreadable file: GeoJSON expected');
       return;
     }
     // Pas de doublon (même nom au même endroit)
@@ -1570,9 +1570,9 @@ function importBookmarksFromFile(file) {
     renderBookmarksList();
     const ignored = imported.length - added.length;
     showToast(added.length > 0
-      ? `${added.length} repère(s) importé(s)${ignored ? ` (${ignored} doublon(s) ignoré(s))` : ''}`
-      : 'Aucun nouveau repère dans ce fichier');
-    logEvent('system', 'BOOKMARK_IMPORT', `Import GeoJSON : ${added.length} ajouté(s), ${ignored} doublon(s)`);
+      ? `${added.length} bookmark(s) imported${ignored ? ` (${ignored} duplicate(s) skipped)` : ''}`
+      : 'No new bookmark in this file');
+    logEvent('system', 'BOOKMARK_IMPORT', `GeoJSON import: ${added.length} added, ${ignored} duplicate(s)`);
   };
   reader.readAsText(file);
 }
@@ -1600,8 +1600,8 @@ function toggleCoordsMenu() {
     item.append(label, val);
     item.addEventListener('click', (e) => {
       e.stopPropagation();
-      copyTextSafely(value, `Copié : ${fmt.label}`);
-      logEvent('system', 'CLIPBOARD_COPY', `Copie (${escapeHtml(fmt.label)}) : ${escapeHtml(value)}`);
+      copyTextSafely(value, `Copied: ${fmt.label}`);
+      logEvent('system', 'CLIPBOARD_COPY', `Copied (${escapeHtml(fmt.label)}): ${escapeHtml(value)}`);
       menu.classList.add('hidden');
     });
     menu.appendChild(item);
@@ -1659,7 +1659,7 @@ function applyRestoredStateToUI() {
 function updateSyncButton() {
   elements.btnToggleSync.classList.toggle('active', state.isSyncActive);
   elements.btnToggleSync.classList.toggle('paused', !state.isSyncActive);
-  elements.syncStatusText.textContent = state.isSyncActive ? 'Sync Activée' : 'Sync en Pause';
+  elements.syncStatusText.textContent = state.isSyncActive ? 'Sync on' : 'Sync paused';
 }
 
 function escapeHtml(text) {
@@ -1692,8 +1692,8 @@ function addCurrentAsBookmark(rawName) {
   saveBookmarks();
   renderBookmarksList();
   hideBookmarkForm();
-  logEvent('system', 'BOOKMARK_ADD', `Nouveau repère sauvegardé : "${escapeHtml(name)}" [${state.lat.toFixed(4)}, ${state.lng.toFixed(4)}]`);
-  showToast(`Repère "${name}" enregistré !`);
+  logEvent('system', 'BOOKMARK_ADD', `Bookmark saved: "${escapeHtml(name)}" [${state.lat.toFixed(4)}, ${state.lng.toFixed(4)}]`);
+  showToast(`Bookmark "${name}" saved`);
 }
 
 /* ==========================================================================
@@ -1711,9 +1711,9 @@ function formatZoom(zoom) {
 
 function copyCoordsToClipboard() {
   const text = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
-  copyTextSafely(text, 'Coordonnées copiées !');
+  copyTextSafely(text, 'Coordinates copied');
   elements.copyTooltip.classList.add('visible');
-  logEvent('system', 'CLIPBOARD_COPY', `Coordonnées copiées : ${text}`);
+  logEvent('system', 'CLIPBOARD_COPY', `Coordinates copied: ${text}`);
   setTimeout(() => {
     elements.copyTooltip.classList.remove('visible');
   }, 1500);
@@ -1741,22 +1741,22 @@ function setupEventListeners() {
   elements.btnToggleSync.addEventListener('click', () => {
     state.isSyncActive = !state.isSyncActive;
     updateSyncButton();
-    logEvent('sync', 'SYNC_TOGGLE', `Synchronisation automatique ${state.isSyncActive ? 'ACTIVÉE' : 'MISE EN PAUSE'}`);
-    showToast(state.isSyncActive ? 'Synchronisation activée' : 'Synchronisation mise en pause');
+    logEvent('sync', 'SYNC_TOGGLE', `Automatic synchronization ${state.isSyncActive ? 'ON' : 'PAUSED'}`);
+    showToast(state.isSyncActive ? 'Synchronization on' : 'Synchronization paused');
   });
 
   // Curseur miroir (F8)
   elements.btnToggleMirror.addEventListener('click', () => {
     setMirrorCursor(!state.mirrorCursor);
-    logEvent('system', 'MIRROR_CURSOR', `Curseur miroir : ${state.mirrorCursor ? 'ACTIVÉ' : 'DÉSACTIVÉ'}`);
-    showToast(state.mirrorCursor ? 'Curseur miroir activé' : 'Curseur miroir désactivé');
+    logEvent('system', 'MIRROR_CURSOR', `Mirror cursor: ${state.mirrorCursor ? 'ON' : 'OFF'}`);
+    showToast(state.mirrorCursor ? 'Mirror cursor on' : 'Mirror cursor off');
   });
 
   // "Map only" mode
   elements.btnToggleMapOnly.addEventListener('click', () => {
     setMapOnly(!state.mapOnly);
-    logEvent('system', 'MAP_ONLY', `Carte seule : ${state.mapOnly ? 'ACTIVÉ' : 'DÉSACTIVÉ'}`);
-    showToast(state.mapOnly ? 'Carte seule : interface des sites masquée' : 'Interface des sites affichée');
+    logEvent('system', 'MAP_ONLY', `Map only: ${state.mapOnly ? 'ON' : 'OFF'}`);
+    showToast(state.mapOnly ? 'Map only: site interfaces hidden' : 'Site interfaces shown');
   });
 
   // Réticule central
@@ -1764,7 +1764,7 @@ function setupEventListeners() {
     state.crosshairVisible = !state.crosshairVisible;
     elements.viewsContainer.classList.toggle('show-crosshair', state.crosshairVisible);
     elements.btnToggleCrosshair.classList.toggle('active', state.crosshairVisible);
-    logEvent('system', 'CROSSHAIR', `Réticule central d'alignement : ${state.crosshairVisible ? 'AFFICHÉ' : 'MASQUÉ'}`);
+    logEvent('system', 'CROSSHAIR', `Crosshair: ${state.crosshairVisible ? 'ON' : 'OFF'}`);
   });
 
   // Copie des coordonnées
@@ -1832,8 +1832,8 @@ function setupEventListeners() {
   // Recharger tout
   elements.btnReloadAll.addEventListener('click', () => {
     webviews.forEach((wv) => wv.reload());
-    logEvent('system', 'RELOAD_ALL', 'Rafraîchissement global de toutes les cartes.');
-    showToast('Toutes les cartes sont en cours de rafraîchissement');
+    logEvent('system', 'RELOAD_ALL', 'All maps reloaded.');
+    showToast('Reloading all maps');
   });
 
   // Console de logs
@@ -1845,7 +1845,7 @@ function setupEventListeners() {
   elements.btnToggleAutoScroll.addEventListener('click', () => {
     state.autoScrollLogs = !state.autoScrollLogs;
     elements.btnToggleAutoScroll.classList.toggle('active', state.autoScrollLogs);
-    showToast(state.autoScrollLogs ? 'Défilement auto activé' : 'Défilement auto en pause');
+    showToast(state.autoScrollLogs ? 'Auto-scroll on' : 'Auto-scroll paused');
   });
 
   elements.logFilterSelect.addEventListener('change', (e) => {

@@ -263,7 +263,7 @@ const PROVIDERS = [
               offsetY: Math.round(innerHeight / 2 - (c.top + c.height / 2))
             });
           }
-          if (++tries > 25) { clearInterval(timer); resolve({ offset: 'carte introuvable' }); }
+          if (++tries > 25) { clearInterval(timer); resolve({ offset: 'map not found' }); }
         }, 400);
       })`,
     consentSelectors: ['#bnp_btn_accept', '#bnp_btn_reject', 'button[id*="bnp_btn"]', '.bnp_btn_accept'],
@@ -328,7 +328,7 @@ const PROVIDERS = [
   },
   {
     id: 'apple',
-    name: 'Apple Plans',
+    name: 'Apple Maps',
     icon: '🍏',
     color: '#A2AAAD',
     badge: 'Apple',
@@ -352,7 +352,7 @@ const PROVIDERS = [
           const map = mk && mk.maps && mk.maps[0];
           if (!map && ++tries <= 50) return;
           clearInterval(timer);
-          if (!map) return resolve({ realign: false, reason: 'carte introuvable' });
+          if (!map) return resolve({ realign: false, reason: 'map not found' });
           try {
             const zero = new mk.Padding(0, 0, 0, 0);
             map.padding = zero;
@@ -452,11 +452,11 @@ const PROVIDERS = [
       new Promise((resolve) => {
         let tries = 0;
         const timer = setInterval(() => {
-          if (++tries > 25) { clearInterval(timer); return resolve({ clicked: false, reason: 'bouton introuvable' }); }
+          if (++tries > 25) { clearInterval(timer); return resolve({ clicked: false, reason: 'button not found' }); }
           const btn = document.querySelector('.sidebar-toggle-button');
           if (!btn) return;
           clearInterval(timer);
-          if (btn.getBoundingClientRect().left <= 150) return resolve({ clicked: false, reason: 'déjà replié' });
+          if (btn.getBoundingClientRect().left <= 150) return resolve({ clicked: false, reason: 'already collapsed' });
           const before = location.href;
           btn.click();
           let waits = 0;

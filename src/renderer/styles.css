@@ -1235,7 +1235,7 @@ webview {
 }
 
 .map-pane.pane-locked::after {
-  content: 'Désynchronisée';
+  content: 'Unsynced';
   position: absolute;
   top: 40px;
   left: 50%;

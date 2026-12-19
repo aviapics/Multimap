@@ -20,7 +20,7 @@
   const SENTINEL2 = {
     url: `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${SENTINEL2_YEAR}_3857/default/g/{z}/{y}/{x}.jpg`,
     attribution: `<a href="https://s2maps.eu" target="_blank" rel="noopener">Sentinel-2 cloudless</a> by EOX IT Services GmbH`
-      + ` (contient des données Copernicus Sentinel modifiées ${SENTINEL2_YEAR})`,
+      + ` (contains modified Copernicus Sentinel data ${SENTINEL2_YEAR})`,
     maxNativeZoom: 16 // résolution native ~10 m : au-delà, simple agrandissement
   };
 
@@ -33,7 +33,7 @@
       },
       satellite: {
         url: IGN_WMTS + '&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&FORMAT=image/jpeg',
-        attribution: '© IGN – Géoplateforme (orthophotographies)',
+        attribution: '© IGN – Géoplateforme (orthophotos)',
         maxNativeZoom: 19
       }
     },

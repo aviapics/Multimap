@@ -70,7 +70,7 @@ if (window.location.hostname.endsWith('bing.com')) {
       webFrame.executeJavaScript(`(${installMapLibreCapture.toString()})()`);
     }
   } catch (e) {
-    console.error('[MultiMap Guest] Capture MapLibre impossible :', e);
+    console.error('[MultiMap Guest] MapLibre capture failed:', e);
   }
 }
 
@@ -203,6 +203,6 @@ ipcRenderer.on('update-url', (event, newUrl) => {
       window.location.replace(newUrl);
     }
   } catch (err) {
-    console.error('[MultiMap Guest] Erreur lors de la navigation:', err);
+    console.error('[MultiMap Guest] Navigation error:', err);
   }
 });

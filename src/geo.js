@@ -83,11 +83,11 @@ const MultiMapGeo = (() => {
   const formatDMS = (lat, lng) => `${toDMS(lat, 'N', 'S')} ${toDMS(lng, 'E', 'W')}`;
 
   const COPY_FORMATS = [
-    { id: 'dd', label: 'Décimal (lat, lng)', format: (v) => `${v.lat.toFixed(6)}, ${v.lng.toFixed(6)}` },
-    { id: 'dms', label: 'Degrés, minutes, secondes', format: (v) => formatDMS(v.lat, v.lng) },
-    { id: 'google', label: 'Lien Google Maps', format: (v) => `https://www.google.com/maps/@${v.lat.toFixed(6)},${v.lng.toFixed(6)},${urlZoom(v.zoom)}z` },
-    { id: 'osm', label: 'Lien OpenStreetMap', format: (v) => `https://www.openstreetmap.org/#map=${urlZoom(v.zoom)}/${v.lat.toFixed(6)}/${v.lng.toFixed(6)}` },
-    { id: 'geo', label: 'URI geo: (applications mobiles)', format: (v) => `geo:${v.lat.toFixed(6)},${v.lng.toFixed(6)}` }
+    { id: 'dd', label: 'Decimal (lat, lng)', format: (v) => `${v.lat.toFixed(6)}, ${v.lng.toFixed(6)}` },
+    { id: 'dms', label: 'Degrees, minutes, seconds', format: (v) => formatDMS(v.lat, v.lng) },
+    { id: 'google', label: 'Google Maps link', format: (v) => `https://www.google.com/maps/@${v.lat.toFixed(6)},${v.lng.toFixed(6)},${urlZoom(v.zoom)}z` },
+    { id: 'osm', label: 'OpenStreetMap link', format: (v) => `https://www.openstreetmap.org/#map=${urlZoom(v.zoom)}/${v.lat.toFixed(6)}/${v.lng.toFixed(6)}` },
+    { id: 'geo', label: 'geo: URI (mobile apps)', format: (v) => `geo:${v.lat.toFixed(6)},${v.lng.toFixed(6)}` }
   ];
 
   /* ---------- Coordinate parsing (search bar) ---------- */
@@ -215,7 +215,7 @@ const MultiMapGeo = (() => {
       const rawName = typeof props.name === 'string' ? props.name : typeof props.title === 'string' ? props.title : '';
       const zoom = Number(props.zoom);
       result.push({
-        name: rawName.trim().slice(0, 80) || `Repère ${lat.toFixed(3)}, ${lng.toFixed(3)}`,
+        name: rawName.trim().slice(0, 80) || `Bookmark ${lat.toFixed(3)}, ${lng.toFixed(3)}`,
         lat: clampLat(lat),
         lng: wrapLng(lng),
         zoom: clampZoom(Number.isFinite(zoom) && zoom > 0 ? zoom : 16)

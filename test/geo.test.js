@@ -81,7 +81,7 @@ test('GeoJSON : import tolérant (Feature isolée, title, zoom absent) et filtra
   };
   const out = Geo.geoJSONToBookmarks(mixed);
   assert.equal(out.length, 1);
-  assert.equal(out[0].name, 'Repère 20.000, 10.000');
+  assert.equal(out[0].name, 'Bookmark 20.000, 10.000');
 
   assert.deepEqual(Geo.geoJSONToBookmarks({ foo: 'bar' }), []);
   assert.deepEqual(Geo.geoJSONToBookmarks(null), []);

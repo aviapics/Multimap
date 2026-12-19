@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <!-- CSP de l'interface (S3) : aucun script inline ni distant ; les cartes (<webview>) ont leur propre contexte -->
+  <!-- Interface CSP: no inline or remote script; maps (<webview>) have their own context -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>MultiMap Desktop — Synchronisateur Cartographique</title>
+  <title>MultiMap Desktop — synchronized maps</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,7 +14,7 @@
 <body>
   <div id="app" class="app-container">
     
-    <!-- HEADER SUPÉRIEUR PRINCIPAL -->
+    <!-- MAIN HEADER -->
     <header class="app-header">
       <div class="header-left">
         <div class="app-logo">
@@ -28,102 +28,102 @@
           </div>
         </div>
 
-        <!-- RECHERCHE UNIVERSELLE GÉOCODÉE -->
+        <!-- SEARCH -->
         <div class="search-container">
           <div class="search-input-wrapper">
             <span class="search-icon">🔍</span>
-            <input type="text" id="globalSearchInput" placeholder="Adresse, lieu ou coordonnées (48.8584, 2.2945)..." autocomplete="off">
+            <input type="text" id="globalSearchInput" placeholder="Address, place or coordinates (48.8584, 2.2945)..." autocomplete="off">
             <div id="searchSpinner" class="search-spinner hidden"></div>
-            <span class="search-shortcut">Entrée</span>
+            <span class="search-shortcut">Enter</span>
           </div>
-          <!-- DROPDOWN RÉSULTATS DE RECHERCHE -->
+          <!-- SEARCH RESULTS -->
           <div id="searchResultsDropdown" class="search-dropdown hidden"></div>
         </div>
       </div>
 
-      <!-- CENTRE : COORDONNÉES EN DIRECT -->
+      <!-- CENTER: LIVE COORDINATES -->
       <div class="header-center">
-        <div class="coords-pill" id="coordsPill" title="Clic : copier lat, lng — Clic droit : autres formats">
+        <div class="coords-pill" id="coordsPill" title="Click: copy lat, lng — Right-click: other formats">
           <span class="coords-icon">📍</span>
           <span class="coords-label">WGS84:</span>
           <span id="coordsDisplay" class="coords-value">48.858400, 2.294500</span>
           <span class="coords-separator">|</span>
           <span class="zoom-label">Zoom</span>
           <span id="zoomDisplay" class="zoom-value">16</span>
-          <span id="copyTooltip" class="copy-badge">Copié !</span>
+          <span id="copyTooltip" class="copy-badge">Copied!</span>
         </div>
-        <!-- MENU DES FORMATS DE COPIE (clic droit sur les coordonnées) -->
+        <!-- COPY FORMATS MENU (right-click on the coordinates) -->
         <div id="coordsMenu" class="bookmarks-dropdown coords-menu hidden"></div>
       </div>
 
-      <!-- DROITE : CONTRÔLES GLOBAUX -->
+      <!-- RIGHT: GLOBAL CONTROLS -->
       <div class="header-right">
-        <!-- BASCULE PLAN / SATELLITE -->
+        <!-- MAP / SATELLITE SWITCH -->
         <div class="layer-switch-group">
-          <button id="btnLayerMap" class="layer-btn active" title="Passer toutes les cartes en vue Plan vectoriel">
+          <button id="btnLayerMap" class="layer-btn active" title="Switch all maps to Map view">
             <span class="btn-icon">🗺️</span>
-            <span class="btn-label">Plan</span>
+            <span class="btn-label">Map</span>
           </button>
-          <button id="btnLayerSatellite" class="layer-btn" title="Passer toutes les cartes en vue Imagerie Satellite">
+          <button id="btnLayerSatellite" class="layer-btn" title="Switch all maps to Satellite view">
             <span class="btn-icon">🛰️</span>
             <span class="btn-label">Satellite</span>
           </button>
         </div>
 
-        <!-- INTERRUPTEUR DE SYNCHRONISATION -->
-        <button id="btnToggleSync" class="action-btn sync-btn active" title="Activer ou désactiver la synchronisation automatique des mouvements">
+        <!-- SYNC SWITCH -->
+        <button id="btnToggleSync" class="action-btn sync-btn active" title="Turn automatic synchronization on or off">
           <span class="status-dot"></span>
           <span class="sync-icon">🔗</span>
-          <span id="syncStatusText" class="btn-label">Sync Activée</span>
+          <span id="syncStatusText" class="btn-label">Sync on</span>
         </button>
 
-        <!-- RÉTICULE CENTRAL -->
-        <button id="btnToggleCrosshair" class="action-btn icon-only-btn" title="Afficher/masquer le réticule central d'alignement">
+        <!-- CROSSHAIR -->
+        <button id="btnToggleCrosshair" class="action-btn icon-only-btn" title="Show or hide the center crosshair">
           <span>🎯</span>
         </button>
 
-        <!-- CURSEUR MIROIR (F8) -->
-        <button id="btnToggleMirror" class="action-btn icon-only-btn" title="Curseur miroir : montrer sur les autres cartes l'endroit survolé">
+        <!-- MIRROR CURSOR -->
+        <button id="btnToggleMirror" class="action-btn icon-only-btn" title="Mirror cursor: show the hovered point on the other maps">
           <span>🖱️</span>
         </button>
 
         <!-- MAP ONLY MODE -->
-        <button id="btnToggleMapOnly" class="action-btn icon-only-btn" title="Carte seule : masquer l'interface des sites (recherche, boutons, panneaux)">
+        <button id="btnToggleMapOnly" class="action-btn icon-only-btn" title="Map only: hide the sites' own interface (search, buttons, panels)">
           <span>🖼️</span>
         </button>
 
-        <!-- FAVORIS / PRESETS -->
+        <!-- BOOKMARKS -->
         <div class="bookmarks-wrapper">
-          <button id="btnBookmarksMenu" class="action-btn icon-only-btn" title="Lieux remarquables & Repères">
+          <button id="btnBookmarksMenu" class="action-btn icon-only-btn" title="Bookmarks">
             <span>⭐</span>
           </button>
           <div id="bookmarksDropdown" class="bookmarks-dropdown hidden">
             <div class="dropdown-header">
-              <span>Lieux Remarquables</span>
-              <button id="btnAddBookmark" class="btn-tiny">+ Ajouter</button>
+              <span>Bookmarks</span>
+              <button id="btnAddBookmark" class="btn-tiny">+ Add</button>
             </div>
             <form id="bookmarkAddForm" class="bookmark-add-form hidden">
-              <input id="bookmarkNameInput" type="text" placeholder="Nom du repère" maxlength="80" autocomplete="off" />
+              <input id="bookmarkNameInput" type="text" placeholder="Bookmark name" maxlength="80" autocomplete="off" />
               <button type="submit" class="btn-tiny">OK</button>
             </form>
             <div class="bookmarks-list" id="bookmarksList">
-              <!-- Rempli par JavaScript -->
+              <!-- Filled by JavaScript -->
             </div>
             <div class="bookmarks-footer">
-              <button id="btnExportBookmarks" class="btn-tiny" title="Enregistrer les repères dans un fichier GeoJSON">Exporter</button>
-              <button id="btnImportBookmarks" class="btn-tiny" title="Ajouter des repères depuis un fichier GeoJSON">Importer</button>
+              <button id="btnExportBookmarks" class="btn-tiny" title="Save the bookmarks to a GeoJSON file">Export</button>
+              <button id="btnImportBookmarks" class="btn-tiny" title="Add bookmarks from a GeoJSON file">Import</button>
               <input id="bookmarksFileInput" type="file" accept=".geojson,.json,application/geo+json,application/json" hidden>
             </div>
           </div>
         </div>
 
-        <!-- RAFRAÎCHIR TOUT -->
-        <button id="btnReloadAll" class="action-btn icon-only-btn" title="Recharger toutes les cartes">
+        <!-- RELOAD ALL -->
+        <button id="btnReloadAll" class="action-btn icon-only-btn" title="Reload all maps">
           <span>🔄</span>
         </button>
 
-        <!-- CONSOLE DES ÉVÉNEMENTS (LOGS) -->
-        <button id="btnToggleLogs" class="action-btn" title="Afficher la console des événements cartographiques">
+        <!-- EVENT CONSOLE (LOGS) -->
+        <button id="btnToggleLogs" class="action-btn" title="Show the event console">
           <span>📜</span>
           <span class="btn-label">Logs</span>
           <span id="logCounter" class="badge-counter">0</span>
@@ -131,83 +131,83 @@
       </div>
     </header>
 
-    <!-- BARRE D'ONGLETS & SÉLECTEUR DE DISPOSITION (LAYOUT) -->
+    <!-- TABS AND LAYOUT BAR -->
     <div class="sub-bar">
-      <!-- SÉLECTION DES ONGLETS -->
+      <!-- TABS -->
       <nav class="tabs-nav" id="tabsNav">
-        <!-- Rempli dynamiquement pour les fournisseurs -->
+        <!-- Filled from the provider list -->
       </nav>
 
-      <!-- SÉLECTEUR DE LAYOUT -->
+      <!-- LAYOUT SELECTOR -->
       <div class="layout-selector">
-        <span class="layout-label">Affichage :</span>
-        <button class="layout-btn" data-layout="single" title="Onglet unique plein écran">
+        <span class="layout-label">Layout:</span>
+        <button class="layout-btn" data-layout="single" title="One map at a time">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
             <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
           </svg>
-          <span>Onglets</span>
+          <span>Tabs</span>
         </button>
-        <button class="layout-btn" data-layout="split-v" title="Scinder verticalement (2 cartes côte-à-côte)">
+        <button class="layout-btn" data-layout="split-v" title="Two maps side by side">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
             <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
             <line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" stroke-width="1.8"/>
           </svg>
           <span>Duo V</span>
         </button>
-        <button class="layout-btn" data-layout="split-h" title="Scinder horizontalement (2 cartes superposées)">
+        <button class="layout-btn" data-layout="split-h" title="Two maps stacked">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
             <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
             <line x1="2" y1="8" x2="14" y2="8" stroke="currentColor" stroke-width="1.8"/>
           </svg>
           <span>Duo H</span>
         </button>
-        <button class="layout-btn active" data-layout="grid-4" title="Grille 2x2 (cartes au choix dans chaque panneau)">
+        <button class="layout-btn active" data-layout="grid-4" title="2x2 grid (choose the map of each pane)">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
             <rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
             <line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" stroke-width="1.8"/>
             <line x1="2" y1="8" x2="14" y2="8" stroke="currentColor" stroke-width="1.8"/>
           </svg>
-          <span>Grille 4</span>
+          <span>Grid 4</span>
         </button>
       </div>
     </div>
 
-    <!-- CONTENEUR DES CARTES (WEBVIEWS) -->
+    <!-- MAP PANES (WEBVIEWS) -->
     <main id="viewsContainer" class="views-container layout-grid-4">
-      <!-- Les panneaux de cartes (panes) seront injectés dynamiquement ici -->
+      <!-- Panes are added by JavaScript -->
     </main>
 
-    <!-- NOTIFICATION TOAST DE SYNCHRONISATION -->
+    <!-- TOAST -->
     <div id="syncToast" class="sync-toast hidden">
       <span class="toast-icon">⚡</span>
-      <span id="toastMessage">Synchronisation effectuée</span>
+      <span id="toastMessage">Synced</span>
     </div>
 
-    <!-- CONSOLE / VOLET DES ÉVÉNEMENTS (LOGS DRAWER) -->
+    <!-- EVENT CONSOLE DRAWER -->
     <div id="logsDrawer" class="logs-drawer collapsed">
       <div class="logs-header">
         <div class="logs-title">
           <span class="terminal-icon">📟</span>
-          <span class="logs-title-text">Console des Événements Cartographiques</span>
-          <span id="logBadge" class="log-badge-pill">0 événements</span>
+          <span class="logs-title-text">Map Event Console</span>
+          <span id="logBadge" class="log-badge-pill">0 events</span>
         </div>
         <div class="logs-controls">
-          <select id="logFilterSelect" class="log-select" title="Filtrer par service">
-            <option value="all">Tous les services</option>
+          <select id="logFilterSelect" class="log-select" title="Filter by service">
+            <option value="all">All services</option>
             <option value="google">Google Maps</option>
             <option value="bing">Bing Maps</option>
-            <option value="apple">Apple Plans</option>
+            <option value="apple">Apple Maps</option>
             <option value="yandex">Yandex Maps</option>
-            <option value="sync">Moteur Sync</option>
+            <option value="sync">Sync engine</option>
           </select>
-          <button id="btnClearLogs" class="btn-log-action" title="Effacer tous les logs">🗑️ Vider</button>
-          <button id="btnCopyLogs" class="btn-log-action" title="Copier les logs dans le presse-papier">📋 Copier</button>
-          <button id="btnToggleAutoScroll" class="btn-log-action active" title="Activer / désactiver le défilement automatique">⬇️ Défilement auto</button>
-          <button id="btnCloseLogs" class="btn-log-close" title="Fermer la console">✕</button>
+          <button id="btnClearLogs" class="btn-log-action" title="Clear all log entries">🗑️ Clear</button>
+          <button id="btnCopyLogs" class="btn-log-action" title="Copy the log to the clipboard">📋 Copy</button>
+          <button id="btnToggleAutoScroll" class="btn-log-action active" title="Turn auto-scroll on or off">⬇️ Auto-scroll</button>
+          <button id="btnCloseLogs" class="btn-log-close" title="Close the console">✕</button>
         </div>
       </div>
       <div id="logsBody" class="logs-body">
-        <div class="log-empty-state">En attente des premiers événements cartographiques... Déplacez une carte ou basculez en satellite.</div>
+        <div class="log-empty-state">Waiting for the first events... Move a map or switch to satellite.</div>
       </div>
     </div>
 

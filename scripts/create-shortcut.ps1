@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $PSScriptRoot
 $electronExe = Join-Path $projectDir 'node_modules\electron\dist\electron.exe'
 if (-not (Test-Path $electronExe)) {
-    Write-Error "Electron introuvable ($electronExe). Lancez d'abord : npm install"
+    Write-Error "Electron not found ($electronExe). Run first: npm install"
 }
 
 # Icône Windows (.ico) générée à partir de src\icon.png, si elle n'existe pas encore
@@ -38,8 +38,8 @@ $shortcut = $shell.CreateShortcut($shortcutPath)
 $shortcut.TargetPath = $electronExe
 $shortcut.Arguments = $arguments
 $shortcut.WorkingDirectory = $projectDir
-$shortcut.Description = 'MultiMap Desktop — cartes synchronisées'
+$shortcut.Description = 'MultiMap Desktop — synchronized maps'
 if (Test-Path $icoPath) { $shortcut.IconLocation = $icoPath }
 $shortcut.Save()
 
-Write-Host "Raccourci créé : $shortcutPath"
+Write-Host "Shortcut created: $shortcutPath"

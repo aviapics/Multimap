@@ -190,7 +190,7 @@ function createWindow() {
     height: 920,
     minWidth: 1024,
     minHeight: 680,
-    title: 'MultiMap Desktop — Multi-Cartes (Google, Bing, Apple, Yandex)',
+    title: 'MultiMap Desktop — synchronized maps',
     backgroundColor: '#0a0e17',
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
@@ -266,7 +266,7 @@ ipcMain.handle('write-clipboard', (event, text) => {
    - au plus 1 requête par seconde (file d'attente sérialisée) ;
    - User-Agent identifiant l'application (nom générique, aucune donnée personnelle).
    -------------------------------------------------------------------------- */
-const NOMINATIM_UA = 'MultiMap-Desktop/1.0 (application personnelle de comparaison de cartes)';
+const NOMINATIM_UA = 'MultiMap-Desktop/1.0 (personal map comparison app)';
 const NOMINATIM_MIN_INTERVAL_MS = 1100;
 let nominatimQueue = Promise.resolve();
 let nominatimLastAt = 0;
@@ -281,7 +281,7 @@ ipcMain.handle('geocode', (event, query, limit) => {
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     nominatimLastAt = Date.now();
     const url = `https://nominatim.openstreetmap.org/search?format=json&limit=${n}&q=${encodeURIComponent(q)}`;
-    const res = await net.fetch(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'fr,en' } });
+    const res = await net.fetch(url, { headers: { 'User-Agent': NOMINATIM_UA, 'Accept-Language': 'en' } });
     if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
     const data = await res.json();
     // On ne renvoie que les champs utiles, typés
