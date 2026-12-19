@@ -38,6 +38,7 @@
 | 2026-12-19 | Code comments, test names and documents in English | `c153419` |
 | 2026-12-19 | README in English with screenshots | `c116e3b` |
 | 2026-12-19 | Development loop: developer, reviewer and validator agents | `0564382` |
+| 2026-12-19 | Full screen (F11): only the chosen maps, each with the name of its service | `a784e35` |
 
 Still open:
 - Yandex without reload (its page has to be inspected).
