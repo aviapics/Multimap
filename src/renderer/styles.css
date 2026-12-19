@@ -1298,3 +1298,72 @@ webview {
   color: #fff;
   font-size: 10px;
 }
+
+/* Header: controls never wrap nor leave the window; the search bar absorbs the missing width */
+.header-left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.header-right {
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.search-container {
+  flex: 0 1 380px;
+  min-width: 90px;
+}
+
+.search-input-wrapper input {
+  min-width: 0;
+}
+
+.btn-label,
+.coords-value,
+.zoom-value,
+.layout-btn span {
+  white-space: nowrap;
+}
+
+.layout-selector {
+  flex-shrink: 0;
+}
+
+.tabs-nav {
+  min-width: 0;
+}
+
+@media (max-width: 1500px) {
+  .search-shortcut,
+  .coords-label,
+  .zoom-label,
+  .layout-label {
+    display: none;
+  }
+
+  .app-header {
+    gap: 10px;
+  }
+
+  .action-btn,
+  .layer-btn {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+
+  .tab-btn {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+}
+
+@media (max-width: 1250px) {
+  .logo-text,
+  .layer-btn .btn-label,
+  .sync-btn .btn-label,
+  #btnToggleLogs .btn-label,
+  .layout-btn span {
+    display: none;
+  }
+}
