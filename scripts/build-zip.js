@@ -34,6 +34,8 @@ execSync([
 const folder = path.join(DIST, 'MultiMap');
 fs.renameSync(path.join(DIST, 'MultiMap-win32-x64'), folder);
 fs.rmSync(path.join(DIST, 'icon.ico'));
+// The LICENSE file already there is the one of Electron
+fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(folder, 'LICENSE.MultiMap.txt'));
 
 // tar.exe is part of Windows 10 and 11, and writes ZIP files
 const zip = path.join(DIST, `MultiMap-${version}-windows-x64.zip`);

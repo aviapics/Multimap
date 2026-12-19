@@ -18,6 +18,7 @@ MultiMap is a Windows desktop app (Electron) that shows **Google Maps**, **Bing 
 - [Project structure](#project-structure)
 - [Known limitations](#known-limitations)
 - [Security and privacy](#security-and-privacy)
+- [License](#license)
 
 ## Features
 
@@ -295,3 +296,7 @@ With [Claude Code](https://claude.com/claude-code), `/dev-loop <task>` runs a de
 - Links open in your browser, and only over HTTPS.
 - Searches are sent to OpenStreetMap Nominatim, at most one per second. Each map site receives the displayed position, as it would in a browser.
 - Bookmarks and session are stored on your computer only.
+
+## License
+
+The code of MultiMap is under the [MIT license](LICENSE). It does not cover the maps, imagery and fire data, which stay subject to the terms of their providers (see [Maps and data sources](#maps-and-data-sources)). Sentinel-2 cloudless imagery is for non-commercial use only.

@@ -17,8 +17,8 @@
     "node": ">=22.12.0"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "aviapics",
+  "license": "MIT",
   "type": "commonjs",
   "devDependencies": {
     "electron": "^44.8.0"
