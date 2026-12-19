@@ -1,5 +1,7 @@
 # LF line endings in the repository AND in the working copy (avoids the CRLF rewrites
 # by core.autocrlf=true on git stash / checkout, which broke text replacements)
 * text=auto eol=lf
+# cmd.exe can misread batch files with LF line endings
+*.cmd text eol=crlf
 *.png binary
 *.ico binary

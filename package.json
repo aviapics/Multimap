@@ -12,6 +12,9 @@
     "test:sites": "electron e2e/run.js",
     "screenshots": "electron e2e/screenshots.js"
   },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",

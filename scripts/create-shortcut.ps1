@@ -8,6 +8,11 @@ $ErrorActionPreference = 'Stop'
 
 $projectDir = Split-Path -Parent $PSScriptRoot
 $electronExe = Join-Path $projectDir 'node_modules\electron\dist\electron.exe'
+# npm install does not download electron.exe: without this step it only comes with the first start
+$installer = Join-Path $projectDir 'node_modules\electron\install.js'
+if (-not (Test-Path $electronExe) -and (Test-Path $installer)) {
+    & node $installer
+}
 if (-not (Test-Path $electronExe)) {
     Write-Error "Electron not found ($electronExe). Run first: npm install"
 }

@@ -74,7 +74,21 @@ MultiMap is a Windows desktop app (Electron) that shows **Google Maps**, **Bing 
 
 ## Installation
 
-Requirements: Windows 10 or 11, and [Node.js](https://nodejs.org/) 22 or later.
+MultiMap runs on Windows 10 and 11. There is no installer.
+
+1. Install [Node.js](https://nodejs.org/en/download) 22.12 or later (the LTS version is fine).
+2. On the GitHub page, choose **Code → Download ZIP** and extract the file.
+3. In the extracted folder, double-click **`MultiMap.cmd`**.
+
+The first start downloads what the app needs, which takes a few minutes and about 350 MB of disk space. It then offers to create a desktop shortcut. The next starts are immediate.
+
+Windows may show a security warning, because the file comes from the Internet and is not signed. Choose **More info → Run anyway**, or **Run**.
+
+**Update**: close MultiMap, then replace the folder with a new download, or run `git pull`. `MultiMap.cmd` installs new dependencies when needed. Start it once this way after an update, because the desktop shortcut does not check them.
+
+**Uninstall**: delete the folder and the shortcut. Bookmarks and settings are in `%APPDATA%\MultiMap`, delete that folder too if you do not want to keep them.
+
+### From a terminal
 
 ```bash
 git clone https://github.com/aviapics/Multimap.git
@@ -175,6 +189,7 @@ They need neither network nor display, and run in a few seconds.
 | `fires.test.js` | Position of the fire tiles at every zoom level |
 | `tiles.test.js` | Local page for IGN, Esri and Sentinel-2 |
 | `main.test.js` | Allowed pages, permissions, shortcuts, geocoding |
+| `launcher.test.js` | `MultiMap.cmd`: line endings, required Node.js version |
 | `app-load.test.js` | The interface loads without error |
 | `ui-language.test.js` | No French text left in the interface |
 
@@ -213,6 +228,7 @@ These tests depend on third-party sites. A failure can mean that a site has chan
 ## Project structure
 
 ```
+MultiMap.cmd           Windows launcher: installs on first start, then runs the app
 src/
   main.js              Main process: window, permissions, shortcuts, geocoding
   preload.js           Bridge between the interface and the main process
