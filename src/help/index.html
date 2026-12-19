@@ -17,6 +17,7 @@
     <a href="#shortcuts">Shortcuts</a>
     <a href="#fires">Active fires</a>
     <a href="#problems">Problems</a>
+    <a href="#update">Update</a>
     <a href="#privacy">Privacy</a>
     <p><kbd>F1</kbd> or <kbd>Esc</kbd> closes this window</p>
   </nav>
@@ -119,10 +120,16 @@
         <dt>The zoom level changes slightly</dt>
         <dd>Google Satellite and OpenStreetMap only have whole zoom levels. The other maps adapt while one of them is visible. Zoom goes from 2 to 20.</dd>
         <dt>A map is blank, flickers or shows wrong colors</dt>
-        <dd>Close the app and start it without graphics acceleration, from a terminal opened in the MultiMap folder: <code>.\MultiMap.cmd --mm-no-gpu</code></dd>
+        <dd>Close the app and start it without graphics acceleration, from a terminal opened in the MultiMap folder: <code>.\MultiMap.exe --mm-no-gpu</code>, or <code>.\MultiMap.cmd --mm-no-gpu</code> if you run the source code</dd>
         <dt>A site shows its buttons again, or asks for something</dt>
         <dd>The site has probably changed. Turn off 🖼️ to see its whole page and answer it.</dd>
       </dl>
+    </section>
+
+    <section id="update">
+      <h2>Update and uninstall</h2>
+      <p>New versions are on the <a href="https://github.com/aviapics/Multimap/releases" target="_blank">Releases page</a>. Close MultiMap, then replace its folder with the new one. Bookmarks and options are kept, because they are stored in <code>%APPDATA%\MultiMap</code>.</p>
+      <p>To uninstall, delete the MultiMap folder, and <code>%APPDATA%\MultiMap</code> if you do not want to keep your bookmarks.</p>
     </section>
 
     <section id="privacy">

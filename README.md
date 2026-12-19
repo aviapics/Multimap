@@ -74,7 +74,25 @@ MultiMap is a Windows desktop app (Electron) that shows **Google Maps**, **Bing 
 
 ## Installation
 
-MultiMap runs on Windows 10 and 11. There is no installer.
+MultiMap runs on Windows 10 and 11 (64-bit).
+
+### Ready-to-use version
+
+Nothing else to install.
+
+1. Download `MultiMap-<version>-windows-x64.zip` (about 150 MB) from the [Releases](https://github.com/aviapics/Multimap/releases) page.
+2. Extract the whole ZIP file: the app does not start from inside it.
+3. In the extracted `MultiMap` folder, double-click **`MultiMap.exe`**.
+
+The folder takes about 370 MB and can be placed anywhere. For a shortcut, right-click `MultiMap.exe`, then **Send to → Desktop (create shortcut)**.
+
+Windows may show a security warning, because the app is not signed. Choose **More info → Run anyway**.
+
+**Update**: close MultiMap and replace the folder with the new version. Bookmarks and settings are kept.
+
+**Uninstall**: delete the folder and the shortcut. Bookmarks and settings are in `%APPDATA%\MultiMap`, delete that folder too if you do not want to keep them.
+
+### From the source code
 
 1. Install [Node.js](https://nodejs.org/en/download) 22.12 or later (the LTS version is fine).
 2. On the GitHub page, choose **Code → Download ZIP** and extract the file.
@@ -82,11 +100,7 @@ MultiMap runs on Windows 10 and 11. There is no installer.
 
 The first start downloads what the app needs, which takes a few minutes and about 400 MB of disk space. It then offers to create a desktop shortcut. The next starts are immediate.
 
-Windows may show a security warning, because the file comes from the Internet and is not signed. Choose **More info → Run anyway**, or **Run**.
-
-**Update**: close MultiMap, then replace the folder with a new download, or run `git pull`. `MultiMap.cmd` installs new dependencies when needed. Start it once this way after an update, because the desktop shortcut does not check them.
-
-**Uninstall**: delete the folder and the shortcut. Bookmarks and settings are in `%APPDATA%\MultiMap`, delete that folder too if you do not want to keep them.
+To update, close MultiMap, then replace the folder with a new download, or run `git pull`. `MultiMap.cmd` installs new dependencies when needed. Start it once this way after an update, because the desktop shortcut does not check them.
 
 ### From a terminal
 
@@ -102,6 +116,7 @@ npm start
 | `npm start` | Start the app |
 | `npm run start:cpu` | Start without GPU acceleration, if the display is wrong |
 | `npm run shortcut` | Create a desktop shortcut |
+| `npm run build` | Build the ready-to-use version, as a ZIP file in `dist/` |
 | `npm test` | Unit tests |
 | `npm run test:sites` | End-to-end tests on the real map sites |
 | `npm run screenshots` | Regenerate the screenshots of this page |
@@ -253,7 +268,7 @@ src/
 test/                  Unit tests
 test-support/          Fake DOM and map simulator used by the unit tests
 e2e/                   Tests on the real sites, README screenshots
-scripts/               Desktop shortcut
+scripts/               Desktop shortcut, icon, ready-to-use version
 .claude/               Claude Code agents and development loop
 ```
 

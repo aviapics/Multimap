@@ -21,14 +21,7 @@ if (-not (Test-Path $electronExe)) {
 $pngPath = Join-Path $projectDir 'src\icon.png'
 $icoPath = Join-Path $projectDir 'src\icon.ico'
 if (-not (Test-Path $icoPath) -and (Test-Path $pngPath)) {
-    Add-Type -AssemblyName System.Drawing
-    $source = [System.Drawing.Image]::FromFile($pngPath)
-    $bitmap = New-Object System.Drawing.Bitmap $source, 256, 256
-    $icon = [System.Drawing.Icon]::FromHandle($bitmap.GetHicon())
-    $stream = [System.IO.File]::Create($icoPath)
-    $icon.Save($stream)
-    $stream.Close()
-    $icon.Dispose(); $bitmap.Dispose(); $source.Dispose()
+    & (Join-Path $PSScriptRoot 'make-icon.ps1') -Destination $icoPath
 }
 
 $name = if ($Cpu) { 'MultiMap (CPU)' } else { 'MultiMap' }
