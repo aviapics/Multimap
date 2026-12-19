@@ -42,3 +42,29 @@ Show on each map, in Satellite view, when the image at the center was taken. Fea
 - [ ] Check that the Bing dates match the images shown by its site
 - [ ] Ask for the date only once the maps have stopped moving
 - [ ] Tell in the README and the help page that these services receive the position
+
+## Add other maps, including your own WMS and WMTS services
+
+IGN, Esri and Sentinel-2 already share a local Leaflet page, which can display other tile services and follows the other maps without reloading.
+
+### Built-in maps
+
+- [ ] Choose which services to add next, after checking their terms of use
+
+### Maps added by the user
+
+- [ ] Add a map from a WMS, WMTS or XYZ (`{z}/{x}/{y}`) address
+- [ ] Read the capabilities of a WMS or WMTS service and choose a layer in a list
+- [ ] Choose one layer for Map and, optionally, another for Satellite
+- [ ] Test the service before saving it, with a clear message when it fails
+- [ ] Rename, edit and remove these maps, export and import them
+- [ ] Use them like the others: panes, tabs, full screen, synchronization, saved session
+
+### Requirements
+
+- [ ] Only services in Web Mercator (EPSG:3857) at first: other projections would not line up with the other maps
+- [ ] HTTPS addresses only, and the local page may only load images from the services the user has added
+- [ ] Always show the attribution of the service
+- [ ] Keys contained in an address stay on the computer, and are left out of exports unless the user asks for them
+- [ ] The interface must stay usable with more than eight maps (tabs, shortcuts)
+- [ ] Add these maps to the synchronization simulator
