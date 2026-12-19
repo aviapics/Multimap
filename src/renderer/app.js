@@ -1154,16 +1154,15 @@ function handleSearchInput(e) {
   }
   const query = e.target.value.trim();
 
-  // Détection directe de coordonnées "lat, lng" (ou "48,8584 2,2945" / "48,8584; 2,2945")
-  const coords = parseCoordinates(query);
+  // Direct coordinate input: every supported format is listed in MultiMapGeo.parseCoordinates
+  const coords = MultiMapGeo.parseCoordinates(query);
   if (coords && e.key === 'Enter') {
     closeSearchDropdown();
-    if (Math.abs(coords.lat) > 90 || Math.abs(coords.lng) > 180) {
+    if (!isInRange(coords)) {
       showToast('Coordonnées hors plage : latitude entre -90 et 90, longitude entre -180 et 180');
       return;
     }
-    logEvent('system', 'COORD_INPUT', `Saisie directe de coordonnées: [${coords.lat}, ${coords.lng}]`);
-    jumpToCoordinates(coords.lat, coords.lng, 16);
+    goToCoordinates(coords);
     return;
   }
 
@@ -1173,8 +1172,9 @@ function handleSearchInput(e) {
     return;
   }
 
-  // Suggestions avec debounce (pas de suggestion pour une saisie de coordonnées)
+  // Debounced place suggestions; coordinates are handled by handleCoordinateInput
   clearTimeout(searchDebounce);
+  if (coords && isInRange(coords)) return;
   if (query.length < 3 || coords) {
     closeSearchDropdown();
     return;
@@ -1185,18 +1185,31 @@ function handleSearchInput(e) {
   }, 400);
 }
 
-/**
- * Reconnaît une saisie de coordonnées décimales, au format international ou français :
- *   "48.8584, 2.2945"  "48.8584 2.2945"  "48,8584 2,2945"  "48,8584; 2,2945"
- */
-function parseCoordinates(text) {
-  const dotted = text.match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
-  const french = text.match(/^(-?\d+(?:,\d+)?)\s*[;\s]\s*(-?\d+(?:,\d+)?)$/);
-  const m = dotted || french;
-  if (!m) return null;
-  const lat = parseFloat(m[1].replace(',', '.'));
-  const lng = parseFloat(m[2].replace(',', '.'));
-  return isNaN(lat) || isNaN(lng) ? null : { lat, lng };
+const isInRange = ({ lat, lng }) => Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+
+// Shows recognized coordinates as a suggestion. Bound to "input" so that mouse pastes are covered too.
+function handleCoordinateInput(e) {
+  const coords = MultiMapGeo.parseCoordinates(e.target.value);
+  if (coords && isInRange(coords)) {
+    clearTimeout(searchDebounce);
+    const { lat, lng, zoom } = coords;
+    renderSearchResults([{
+      lat,
+      lon: lng,
+      zoom,
+      isCoordinates: true,
+      display_name: `Aller à ${lat.toFixed(6)}, ${lng.toFixed(6)} (${MultiMapGeo.formatDMS(lat, lng)})`
+    }]);
+  } else if (searchResults.some((item) => item.isCoordinates)) {
+    searchResults = [];
+    closeSearchDropdown();
+  }
+}
+
+function goToCoordinates({ lat, lng, zoom }) {
+  logEvent('system', 'COORD_INPUT', `Saisie directe de coordonnées: [${lat}, ${lng}]`);
+  jumpToCoordinates(lat, lng, zoom || 16);
+  closeSearchDropdown();
 }
 
 async function geocode(query, limit) {
@@ -1255,6 +1268,10 @@ async function executeGeocoding(query) {
 }
 
 function pickSearchResult(item) {
+  if (item.isCoordinates) {
+    goToCoordinates({ lat: item.lat, lng: item.lon, zoom: item.zoom });
+    return;
+  }
   const shortName = item.display_name.split(',')[0];
   logEvent('system', 'SUGGESTION_PICK', `Sélection du lieu : ${escapeHtml(shortName)} -> [${item.lat.toFixed(6)}, ${item.lon.toFixed(6)}]`);
   jumpToCoordinates(item.lat, item.lon, 15);
@@ -1651,6 +1668,7 @@ function setupEventListeners() {
   });
 
   // Recherche
+  elements.globalSearchInput.addEventListener('input', handleCoordinateInput);
   elements.globalSearchInput.addEventListener('keyup', handleSearchInput);
   elements.globalSearchInput.addEventListener('keydown', handleSearchKeydown);
 

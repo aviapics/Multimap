@@ -112,3 +112,61 @@ test('shiftByPixels : Mercator réversible, vers le haut = vers le nord', () => 
   // Horizontal : identique à shiftLngByPixels
   assert.ok(Math.abs(Geo.shiftByPixels(start, -210, 0, 15).lng - Geo.shiftLngByPixels(start.lng, -210, 15)) < 1e-12);
 });
+
+test('parseCoordinates: typed formats', () => {
+  const cases = [
+    // Decimal
+    ['48.8584, 2.2945', 48.8584, 2.2945],
+    ['48.8584,2.2945', 48.8584, 2.2945],
+    ['48.8584 2.2945', 48.8584, 2.2945],
+    ['48,8584 2,2945', 48.8584, 2.2945],
+    ['48,8584; 2,2945', 48.8584, 2.2945],
+    ['48,8584, 2,2945', 48.8584, 2.2945],
+    ['(−33.8568, +151.2153)', -33.8568, 151.2153],
+    ['29.9792, 31.1342', 29.9792, 31.1342],
+    ['48,2', 48, 2],
+    // Hemisphere letters
+    ['48.8584 N, 2.2945 E', 48.8584, 2.2945],
+    ['48.8584°N 2.2945°E', 48.8584, 2.2945],
+    ['N48.8584 E2.2945', 48.8584, 2.2945],
+    ['2,2945 e 48,8584 n', 48.8584, 2.2945],
+    ['40.5 N 73.5 O', 40.5, -73.5],
+    // Degrees, minutes, seconds
+    ['48°51\'30"N 2°17\'42"E', 48.858333, 2.295],
+    ['48°51\'30"N2°17\'42"E', 48.858333, 2.295],
+    ['48° 51′ 30″ N, 2° 17′ 42″ E', 48.858333, 2.295],
+    ["48°51'30''N 2°17'42''E", 48.858333, 2.295],
+    ['48 51 30 N 2 17 42 E', 48.858333, 2.295],
+    ['N 48°51.5\' E 2°17.7\'', 48.858333, 2.295],
+    ['48°51\'30" 2°17\'42"', 48.858333, 2.295],
+    ['-33°30\', 151°15\'', -33.5, 151.25],
+    ['-0°30\', 10°', -0.5, 10],
+    ['48.8584°, 2.2945°', 48.8584, 2.2945]
+  ];
+  for (const [text, lat, lng] of cases) {
+    const c = Geo.parseCoordinates(text);
+    assert.ok(c, text);
+    assert.ok(Math.abs(c.lat - lat) < 1e-6 && Math.abs(c.lng - lng) < 1e-6, text + ' -> ' + JSON.stringify(c));
+  }
+});
+
+test('parseCoordinates: every copy format can be pasted back', () => {
+  const v = { lat: -33.856784, lng: -73.9855, zoom: 14 };
+  for (const f of Geo.COPY_FORMATS) {
+    const c = Geo.parseCoordinates(f.format(v));
+    assert.ok(c, f.id);
+    assert.ok(Math.abs(c.lat - v.lat) < 2e-5 && Math.abs(c.lng - v.lng) < 2e-5, f.id);
+  }
+  assert.equal(Geo.parseCoordinates('https://www.openstreetmap.org/#map=14/48.85/2.29').zoom, 14);
+  assert.deepEqual(Geo.parseCoordinates('geo:48.85,2.29?z=12'), { lat: 48.85, lng: 2.29, zoom: 12 });
+  assert.deepEqual(
+    Geo.parseCoordinates('https://www.google.com/maps/place/X/@48.85,2.29,17z/data=!3m1!8m2!3d48.8584!4d2.2945'),
+    { lat: 48.8584, lng: 2.2945, zoom: 17 });
+});
+
+test('parseCoordinates: addresses and inconsistent angles are rejected', () => {
+  for (const text of ['', '48', 'Paris', '10 rue de Rivoli', '10 rue de Rivoli, 75001 Paris', '75001 Paris',
+    '48°75\'N 2°E', '48.5°30\'N 2°E', '48 N 2 N', '1 2 3 4', '48°51°', 'https://example.com/48.85,2.29']) {
+    assert.equal(Geo.parseCoordinates(text), null, text);
+  }
+});

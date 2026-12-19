@@ -20,7 +20,10 @@ Application de bureau (Electron) qui affiche et synchronise simultanément **Goo
   - ⊞ **Grille 2×2** — 4 cartes au choix parmi 8, via le menu de chaque panneau (mémorisé)
   - Une carte qui redevient visible est automatiquement recalée sur la position courante.
 - **Recherche** d'adresses et de lieux via OpenStreetMap Nominatim : suggestions automatiques, navigation au clavier (↑ ↓ Entrée Échap), au plus 1 requête/s conformément à la politique d'usage de Nominatim.
-- **Saisie directe de coordonnées** : `48.8584, 2.2945`, `48.8584 2.2945`, ou au format français `48,8584 2,2945` / `48,8584; 2,2945`.
+- **Coordinate search**, in the same search bar; recognized coordinates appear as a suggestion (Enter or click):
+  - decimal: `48.8584, 2.2945`, `48,8584 2,2945`, `48,8584; 2,2945`, `48.8584 N, 2.2945 E` (`O` is accepted for west)
+  - degrees-minutes-seconds or decimal minutes: `48°51'30.2"N 2°17'40.2"E`, `48 51 30.2 N 2 17 40.2 E`, `48°51.504'N 2°17.67'E`
+  - `geo:` URIs, full Google Maps and OpenStreetMap links (shortened links are not supported)
 - **Réticule** au centre de chaque carte, pour comparer l'alignement au pixel près.
 - **Curseur miroir** (🖱️) : un point indique sur les autres cartes l'endroit survolé.
 - **Favoris** : lieux préconfigurés, ajout de la position courante, renommage (✎) et suppression (✕) au survol, **export / import GeoJSON**.

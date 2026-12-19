@@ -90,6 +90,102 @@ const MultiMapGeo = (() => {
     { id: 'geo', label: 'URI geo: (applications mobiles)', format: (v) => `geo:${v.lat.toFixed(6)},${v.lng.toFixed(6)}` }
   ];
 
+  /* ---------- Coordinate parsing (search bar) ---------- */
+
+  const NUM = '(\\d+(?:[.,]\\d+)?)';
+  // Degrees, then optional minutes and seconds; symbols may be replaced by spaces
+  const ANGLE = NUM + '(?:(?:\\s*°\\s*|\\s+)' + NUM + "(?:(?:\\s*'\\s*|\\s+)" + NUM + ')?)?\\s*[°\'"]?';
+  // Same, but the degree sign is mandatory (no hemisphere letter to remove the ambiguity)
+  const SIGNED_ANGLE = '([+-]?)' + NUM + '\\s*°(?:\\s*' + NUM + "(?:(?:\\s*'\\s*|\\s+)" + NUM + ')?\\s*[\'"]?)?';
+  const HEMI = '([NSEWO])';
+  const SEP = '\\s*[,;]?\\s*';
+  const SUFFIX_RE = new RegExp('^' + ANGLE + '\\s*' + HEMI + SEP + ANGLE + '\\s*' + HEMI + '$');
+  const PREFIX_RE = new RegExp('^' + HEMI + '\\s*' + ANGLE + SEP + HEMI + '\\s*' + ANGLE + '$');
+  const SIGNED_RE = new RegExp('^' + SIGNED_ANGLE + '[,;\\s]+' + SIGNED_ANGLE + '$');
+
+  const toNumber = (s) => parseFloat(s.replace(',', '.'));
+
+  // Degrees/minutes/seconds strings to decimal degrees; NaN when inconsistent (60 min or more, 48.5°30'...)
+  const angleToDecimal = (d, m, s) => {
+    const isInteger = (v) => /^\d+$/.test(v);
+    if (m !== undefined && !isInteger(d)) return NaN;
+    if (s !== undefined && !isInteger(m)) return NaN;
+    const min = m === undefined ? 0 : toNumber(m);
+    const sec = s === undefined ? 0 : toNumber(s);
+    if (min >= 60 || sec >= 60) return NaN;
+    return toNumber(d) + min / 60 + sec / 3600;
+  };
+
+  // Two angles with hemisphere letters, in either order; O is the French "Ouest"
+  const fromHemispheres = (a, hemiA, b, hemiB) => {
+    const isLat = (h) => h === 'N' || h === 'S';
+    if (isLat(hemiA) === isLat(hemiB)) return null;
+    const signed = (v, h) => (h === 'N' || h === 'E' ? v : -v);
+    const first = signed(a, hemiA);
+    const second = signed(b, hemiB);
+    return isLat(hemiA) ? { lat: first, lng: second } : { lat: second, lng: first };
+  };
+
+  // Links and URIs, including those produced by COPY_FORMATS
+  const parseCoordinateLink = (text) => {
+    const n = '(-?\\d+(?:\\.\\d+)?)';
+    const result = (lat, lng, zoom) => {
+      const view = { lat: Number(lat), lng: Number(lng) };
+      if (Number(zoom) > 0) view.zoom = Number(zoom);
+      return view;
+    };
+    let m = text.match(new RegExp('^geo:' + n + ',' + n + '(?:[,;?].*)?$', 'i'));
+    if (m) return result(m[1], m[2], (text.match(/[?&]z=(\d+(?:\.\d+)?)/) || [])[1]);
+    if (!/^https?:\/\//i.test(text)) return null;
+    m = text.match(new RegExp('#map=(\\d+(?:\\.\\d+)?)/' + n + '/' + n));
+    if (m) return result(m[2], m[3], m[1]);
+    const view = text.match(new RegExp('/@' + n + ',' + n + '(?:,(\\d+(?:\\.\\d+)?)z)?'));
+    // Google place links: !3d/!4d is the place itself, @ only the center of the view
+    const pin = text.match(new RegExp('!3d' + n + '!4d' + n));
+    if (pin) return result(pin[1], pin[2], view && view[3]);
+    return view ? result(view[1], view[2], view[3]) : null;
+  };
+
+  /**
+   * Parses coordinates typed or pasted by the user; returns { lat, lng[, zoom] } or null.
+   * Ranges are not checked, so that the caller can report out-of-range values.
+   *   Decimal:     48.8584, 2.2945 | 48,8584 2,2945 | 48,8584; 2,2945 | 48,8584, 2,2945
+   *   Hemispheres: 48.8584 N, 2.2945 E | N48.8584 E2.2945
+   *   DMS / DDM:   48°51'30.2"N 2°17'40.2"E | 48 51 30.2 N 2 17 40.2 E | 48°51.504'N 2°17.67'E
+   *   Links:       geo: URI, Google Maps and OpenStreetMap URLs
+   */
+  const parseCoordinates = (input) => {
+    const raw = String(input).trim();
+    const link = parseCoordinateLink(raw);
+    if (link) return link;
+
+    const text = raw
+      .replace(/[−–]/g, '-')
+      .replace(/º/g, '°')
+      .replace(/[′’‘´]/g, "'")
+      .replace(/[″“”]|''/g, '"')
+      .replace(/^[([]\s*(.*?)\s*[)\]]$/, '$1')
+      .toUpperCase();
+
+    let m = text.match(/^([+-]?\d+(?:\.\d+)?)\s*[,;\s]\s*([+-]?\d+(?:\.\d+)?)$/)
+      || text.match(/^([+-]?\d+(?:,\d+)?)(?:\s*[;\s]\s*|\s*,\s+)([+-]?\d+(?:,\d+)?)$/);
+    if (m) return { lat: toNumber(m[1]), lng: toNumber(m[2]) };
+
+    let coords = null;
+    if ((m = text.match(SUFFIX_RE))) {
+      coords = fromHemispheres(angleToDecimal(m[1], m[2], m[3]), m[4], angleToDecimal(m[5], m[6], m[7]), m[8]);
+    } else if ((m = text.match(PREFIX_RE))) {
+      coords = fromHemispheres(angleToDecimal(m[2], m[3], m[4]), m[1], angleToDecimal(m[6], m[7], m[8]), m[5]);
+    } else if ((m = text.match(SIGNED_RE))) {
+      const signed = (sign, v) => (sign === '-' ? -v : v);
+      coords = {
+        lat: signed(m[1], angleToDecimal(m[2], m[3], m[4])),
+        lng: signed(m[5], angleToDecimal(m[6], m[7], m[8]))
+      };
+    }
+    return coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng) ? coords : null;
+  };
+
   /* ---------- Favoris ↔ GeoJSON (F5) ---------- */
 
   // Repères → FeatureCollection de points (GeoJSON : coordonnées [lng, lat])
@@ -131,7 +227,7 @@ const MultiMapGeo = (() => {
   return {
     MAX_LAT, MIN_ZOOM, MAX_ZOOM, clampLat, wrapLng, clampZoom, urlZoom, urlZoomFine, normalizeView, lngDistance,
     degreesPerPixel, shiftLngByPixels, lngDeltaInPixels, shiftByPixels,
-    formatDMS, COPY_FORMATS, bookmarksToGeoJSON, geoJSONToBookmarks
+    formatDMS, COPY_FORMATS, parseCoordinates, bookmarksToGeoJSON, geoJSONToBookmarks
   };
 })();
 
