@@ -228,13 +228,17 @@ function viewDiffersFromState(view) {
    dès que l'utilisateur interagit avec cette carte, ou au bout de PENDING_TIMEOUT_MS.
    -------------------------------------------------------------------------- */
 const PENDING_TIMEOUT_MS = 4000;
-const pendingSync = new Map(); // id -> { view, until }
+const navigating = new Set(); // ids of the maps loading a new page on our request
+const pendingSync = new Map(); // id -> { view, until, from (URL before sending), retried }
 
 // sentZoom : zoom réellement envoyé à cette carte (entier ou décimal selon le fournisseur, F9)
 function markPending(providerId, sentZoom) {
   const view = snapshotView();
   view.zoom = Number.isFinite(sentZoom) ? sentZoom : Math.round(view.zoom);
-  pendingSync.set(providerId, { view, until: Date.now() + PENDING_TIMEOUT_MS });
+  const wv = webviews.get(providerId);
+  let from = null;
+  try { from = wv.getURL(); } catch (e) {} // webview not ready yet
+  pendingSync.set(providerId, { view, until: Date.now() + PENDING_TIMEOUT_MS, from });
 }
 
 // Une vue remontée correspond-elle (à quelques pixels près) à la vue attendue ?
@@ -301,6 +305,7 @@ function init() {
       if (!wv || typeof wv.getURL !== 'function') return;
       try {
         if (p.readViewScript) pollDirectView(p, wv);
+        retryLostSync(p, wv);
         onGuestUrl(p, wv.getURL());
       } catch (err) {}
     });
@@ -615,7 +620,11 @@ function attachWebviewEvents(wv, provider) {
   });
 
   // À chaque chargement de page : CSS, script et bannières de consentement propres au fournisseur
-  wv.addEventListener('dom-ready', () => applyGuestCustomizations(wv, provider));
+  wv.addEventListener('dom-ready', () => {
+    navigating.delete(provider.id);
+    applyGuestCustomizations(wv, provider);
+    checkLoadedView(provider, wv);
+  });
 
   wv.addEventListener('did-finish-load', () => {
     logEvent(provider.id, 'LOAD_COMPLETE', `Service <strong>${provider.name}</strong> chargé et opérationnel.`);
@@ -647,6 +656,39 @@ function setReportedOffset(provider, x, y, reason) {
   if (Math.abs(prev.x - next.x) > 2 || Math.abs(prev.y - next.y) > 2) {
     logEvent(provider.id, 'OFFSET_CALIBRATION', `Écart centre affiché / position rapportée : x=${next.x} px, y=${next.y} px (${escapeHtml(reason)}).`);
   }
+}
+
+// A navigation order sent while a page is still loading can be lost: the map then stays on its previous
+// position. When the expected view never came, compare with what the map shows and send it again, once.
+function retryLostSync(provider, wv) {
+  const pending = pendingSync.get(provider.id);
+  if (!pending || pending.retried || Date.now() < pending.until || provider.readViewScript) return;
+  if (state.lockedPanes.has(provider.id)) return;
+  const url = wv.getURL();
+  const raw = provider.parseUrl(url, { altitudeK: altitudeK.get(provider.id) });
+  if (!raw) return;
+  const shown = correctReportedView(provider, (raw.altitude && url !== pending.from && calibrateAltitude(provider, raw, pending.view)) || raw);
+  if (matchesExpectedView(shown, pending.view)) {
+    pendingSync.delete(provider.id);
+    return;
+  }
+  pending.retried = true;
+  pending.until = Date.now() + PENDING_TIMEOUT_MS;
+  logEvent(provider.id, 'SYNC_RETRY', 'Expected position not reached: sent again.');
+  navigateWebview(wv, providerUrl(provider));
+}
+
+// A page that has just loaded on a position requested earlier: the last order was sent to the previous
+// page. No need to wait for retryLostSync.
+function checkLoadedView(provider, wv) {
+  const pending = pendingSync.get(provider.id);
+  if (!pending || state.lockedPanes.has(provider.id)) return;
+  const loaded = provider.parseUrl(wv.getURL());
+  if (!loaded) return;
+  const tolerance = 360 / Math.pow(2, pending.view.zoom + 6);
+  const samePlace = Math.abs(loaded.lat - pending.view.lat) <= tolerance
+    && MultiMapGeo.lngDistance(loaded.lng, pending.view.lng) <= tolerance;
+  if (!samePlace) navigateWebview(wv, providerUrl(provider));
 }
 
 // URL de la vue courante pour ce fournisseur. Pas de compensation à l'envoi par URL : la carte
@@ -938,6 +980,7 @@ function handleReportedView(sourceProvider, parsed) {
       return;
     }
     if (Date.now() < pending.until) return;
+    if (!pending.retried) return; // retryLostSync decides: view reached after all, or sent again
     pendingSync.delete(sourceProvider.id);
   }
 
@@ -1030,11 +1073,14 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     }
 
     // P1 : chemin sans rechargement si le fournisseur en propose un, repli sur l'URL sinon
-    const script = !layerChanged && typeof p.applyViewScript === 'function'
+    // A page being replaced would run the script and then disappear: use the URL
+    const script = !layerChanged && !navigating.has(p.id) && typeof p.applyViewScript === 'function'
       ? p.applyViewScript({ lat: state.lat, lng: state.lng, zoom: sentZoom })
       : null;
 
     if (!script) {
+      // Fragment-only changes do not load a page
+      if (layerChanged && !p.localPage && p.supportsSatellite !== false) navigating.add(p.id);
       navigateWebview(wv, targetUrl);
     } else {
       wv.executeJavaScript(script).then((result) => {
