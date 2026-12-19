@@ -41,6 +41,7 @@
 | 2026-12-19 | Full screen (F11): only the chosen maps, each with the name of its service | `a784e35` |
 | 2026-12-19 | Launcher `MultiMap.cmd`, and desktop shortcut fixed on a fresh copy | `51de219` |
 | 2026-12-19 | Help page (F1) | `8776285` |
+| 2026-12-19 | Ready-to-use Windows version (`npm run build`) | `80edfd4` |
 
 Still open:
 - Yandex without reload (its page has to be inspected).
