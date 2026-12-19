@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <!-- Interface CSP: no inline or remote script; maps (<webview>) have their own context -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://firms.modaps.eosdis.nasa.gov; connect-src 'none'; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>MultiMap Desktop — synchronized maps</title>
   <link rel="stylesheet" href="styles.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -90,6 +90,12 @@
         <!-- MAP ONLY MODE -->
         <button id="btnToggleMapOnly" class="action-btn icon-only-btn" title="Map only: hide the sites' own interface (search, buttons, panels)">
           <span>🖼️</span>
+        </button>
+
+        <!-- ACTIVE FIRES -->
+        <button id="btnFires" class="action-btn" title="Active fires detected by satellite (NASA FIRMS): off, last 24 hours, last 7 days">
+          <span>🔥</span>
+          <span id="firesLabel" class="btn-label">Off</span>
         </button>
 
         <!-- BOOKMARKS -->
@@ -214,6 +220,7 @@
   </div>
 
   <script src="../geo.js"></script>
+  <script src="../fires.js"></script>
   <script src="../providers.js"></script>
   <script src="app.js"></script>
 </body>

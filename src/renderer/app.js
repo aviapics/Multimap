@@ -24,6 +24,7 @@ const state = {
   lastInteractedProvider: null,
   crosshairVisible: false,
   mirrorCursor: false, // F8
+  fires: 'off', // NASA FIRMS overlay: 'off' | '24hrs' | '7days'
   mapOnly: true, // hide the sites' own interface (on by default)
   duoPanes: loadPaneSlots('duo'),   // cartes des modes Duo (F2), dans l'ordre des emplacements
   gridPanes: loadPaneSlots('grid'), // cartes de la grille 2×2 (F4 : 5 fournisseurs pour 4 places)
@@ -49,6 +50,8 @@ const elements = {
   btnToggleCrosshair: document.getElementById('btnToggleCrosshair'),
   btnToggleMirror: document.getElementById('btnToggleMirror'),
   btnToggleMapOnly: document.getElementById('btnToggleMapOnly'),
+  btnFires: document.getElementById('btnFires'),
+  firesLabel: document.getElementById('firesLabel'),
   globalSearchInput: document.getElementById('globalSearchInput'),
   searchResultsDropdown: document.getElementById('searchResultsDropdown'),
   searchSpinner: document.getElementById('searchSpinner'),
@@ -76,6 +79,127 @@ const elements = {
   syncToast: document.getElementById('syncToast'),
   toastMessage: document.getElementById('toastMessage')
 };
+
+/* --------------------------------------------------------------------------
+   Active fires overlay (NASA FIRMS)
+   Drawn by the app itself above each pane, since the sites offer no way to add a layer: all maps
+   share center, zoom and projection. Not shown on a map whose position is unknown to the app
+   (unsynced pane, sync paused) nor while it is being moved.
+   -------------------------------------------------------------------------- */
+const FIRE_REFRESH_MS = 15 * 60 * 1000;
+const FIRE_SETTLE_MS = 600;
+const FIRE_RETRY_MS = 60 * 1000;
+const FIRE_CACHE_SIZE = 300;
+const fireTiles = new Map();    // url -> <img>, least recently used first
+const fireSettling = new Map(); // id -> timer while the map is being moved
+let fireFrame = null;
+let fireErrorShown = false;
+
+function fireTile(url) {
+  let img = fireTiles.get(url);
+  if (img) {
+    fireTiles.delete(url);
+  } else {
+    img = new Image();
+    img.onload = scheduleFires;
+    img.onerror = () => {
+      img.failed = true;
+      setTimeout(() => {
+        if (fireTiles.get(url) === img) fireTiles.delete(url); // try again
+        scheduleFires();
+      }, FIRE_RETRY_MS);
+      if (!fireErrorShown) {
+        fireErrorShown = true;
+        logEvent('system', 'FIRES_ERROR', 'Some NASA FIRMS tiles could not be loaded: fires may be missing.');
+        showToast('NASA FIRMS: some fire tiles could not be loaded');
+      }
+    };
+    img.src = url;
+  }
+  fireTiles.set(url, img);
+  if (fireTiles.size > FIRE_CACHE_SIZE) fireTiles.delete(fireTiles.keys().next().value);
+  return img;
+}
+
+function scheduleFires() {
+  if (fireFrame) return;
+  fireFrame = requestAnimationFrame(() => {
+    fireFrame = null;
+    PROVIDERS.forEach((p) => drawFires(p.id));
+  });
+}
+
+function drawFires(providerId) {
+  const pane = document.getElementById(`pane-${providerId}`);
+  const overlay = pane && pane.querySelector('.fires-overlay');
+  if (!overlay) return;
+  const shown = state.fires !== 'off' && state.isSyncActive && isPaneVisible(providerId)
+    && !state.lockedPanes.has(providerId) && !fireSettling.has(providerId)
+    && !keptOwnZoom.has(providerId); // not at the common zoom
+  overlay.classList.toggle('hidden', !shown);
+  if (!shown) return;
+
+  const canvas = overlay.querySelector('canvas');
+  const { clientWidth: width, clientHeight: height } = overlay;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(ratio, ratio);
+  ctx.imageSmoothingEnabled = false;
+  MultiMapFires.tilesForView({ lat: state.lat, lng: state.lng, zoom: state.zoom, width, height }).forEach((tile) => {
+    const img = fireTile(MultiMapFires.tileUrl(state.fires, tile));
+    if (!img.complete || img.failed || !img.naturalWidth) return;
+    tile.strips.forEach((s) => ctx.drawImage(img, 0, s.sy, MultiMapFires.TILE_SIZE, s.sh, tile.x, s.y, tile.width, s.height));
+  });
+}
+
+// Hides the fires of a map being moved, until its new position is known
+function suspendFires(providerId, stillMoving) {
+  if (state.fires === 'off') return;
+  clearTimeout(fireSettling.get(providerId));
+  // The release of the button is not always reported: never wait for it indefinitely
+  fireSettling.set(providerId, setTimeout(() => {
+    fireSettling.delete(providerId);
+    scheduleFires();
+  }, stillMoving ? HELD_MAX_MS : FIRE_SETTLE_MS));
+  scheduleFires();
+}
+
+function updateFiresButton() {
+  elements.btnFires.classList.toggle('active', state.fires !== 'off');
+  elements.firesLabel.textContent = MultiMapFires.PERIODS.find((p) => p.id === state.fires).label;
+}
+
+function setFires(period) {
+  state.fires = period;
+  fireErrorShown = false;
+  fireSettling.forEach((timer) => clearTimeout(timer));
+  fireSettling.clear();
+  updateFiresButton();
+  scheduleFires();
+}
+
+// Off → 24 h → 7 days → Off
+function cycleFires() {
+  const { PERIODS } = MultiMapFires;
+  const next = PERIODS[(PERIODS.findIndex((p) => p.id === state.fires) + 1) % PERIODS.length];
+  setFires(next.id);
+  logEvent('system', 'FIRES', `Active fires (NASA FIRMS): ${next.label}`);
+  showToast(next.id === 'off' ? 'Active fires hidden' : `Active fires, last ${next.label} (NASA FIRMS)`);
+}
+
+function initFires() {
+  // Panes are resized by the layout, the window and the log drawer
+  const observer = new ResizeObserver(scheduleFires);
+  document.querySelectorAll('.fires-overlay').forEach((overlay) => observer.observe(overlay.parentElement));
+  setInterval(() => {
+    fireTiles.clear();
+    scheduleFires();
+  }, FIRE_REFRESH_MS);
+  updateFiresButton();
+  scheduleFires();
+}
 
 /* --------------------------------------------------------------------------
    Curseur miroir (F8)
@@ -147,6 +271,7 @@ function togglePaneLock(providerId) {
     btn.textContent = locked ? '🔒' : '🔓';
     btn.title = locked ? 'Sync this map again' : 'Temporarily unsync this map';
   }
+  scheduleFires();
 
   logEvent(providerId, locked ? 'PANE_LOCK' : 'PANE_UNLOCK', locked
     ? `<strong>${provider.name}</strong> unsynced: it no longer follows nor drives the other maps.`
@@ -298,6 +423,7 @@ function init() {
   applyRestoredStateToUI();
   updateCoordsUI();
   updateLayoutUI();
+  initFires();
   watchPaneSizes();
 
   // F1 : sauvegarde de la session (toutes les 2 s si elle a changé, et à la fermeture)
@@ -553,6 +679,10 @@ function buildPanes() {
 
     webviewWrapper.appendChild(wv);
 
+    const fires = document.createElement('div');
+    fires.className = 'fires-overlay hidden';
+    fires.innerHTML = '<canvas></canvas><span class="fires-credit">Fires: NASA FIRMS</span>';
+    webviewWrapper.appendChild(fires);
     webviewWrapper.appendChild(crosshair);
 
     // Point du curseur miroir (F8), positionné par showMirrorCursor
@@ -1051,6 +1181,7 @@ function snapZoomIfNeeded(sourceProviderId = null) {
   if (!source || !supportsFractionalZoom(source)) return true;
   const keepOwnZoom = () => {
     keptOwnZoom.add(source.id);
+    scheduleFires();
   };
   if (typeof source.applyViewScript === 'function') {
     webviews.get(source.id).executeJavaScript(source.applyViewScript({ lat: state.lat, lng: state.lng, zoom: rounded }))
@@ -1191,6 +1322,7 @@ function deferOrder(providerId) {
 
 function onGesturePhase(providerId, phase) {
   lastTouchAt.set(providerId, Date.now());
+  suspendFires(providerId, phase === 'down');
   if (phase === 'down') {
     gestureActive.set(providerId, true);
     hideMirrorCursors();
@@ -1368,7 +1500,7 @@ function synchronizeViews(sourceProviderId = null, onlyIds = null, options = {})
     // maps that can follow it live do so without rounding.
     const sentZoom = options.live && supportsFractionalZoom(p) ? MultiMapGeo.urlZoomFine(state.zoom) : commonZoom();
     lastAppliedView.set(p.id, { ...snapshotView(), zoom: sentZoom });
-    keptOwnZoom.delete(p.id);
+    if (keptOwnZoom.delete(p.id)) scheduleFires();
     untouched.add(p.id);
     const order = ++orderCount;
     lastOrder.set(p.id, order);
@@ -1988,6 +2120,7 @@ function loadSession() {
     if (typeof saved.crosshairVisible === 'boolean') state.crosshairVisible = saved.crosshairVisible;
     if (typeof saved.mirrorCursor === 'boolean') state.mirrorCursor = saved.mirrorCursor;
     if (typeof saved.mapOnly === 'boolean') state.mapOnly = saved.mapOnly;
+    if (MultiMapFires.PERIODS.some((p) => p.id === saved.fires)) state.fires = saved.fires;
   } catch (e) {}
 }
 
@@ -1997,7 +2130,7 @@ function saveSession() {
     lat: state.lat, lng: state.lng, zoom: state.zoom, layer: state.layer,
     currentLayout: state.currentLayout, activeTabId: state.activeTabId,
     isSyncActive: state.isSyncActive, crosshairVisible: state.crosshairVisible, mirrorCursor: state.mirrorCursor,
-    mapOnly: state.mapOnly
+    mapOnly: state.mapOnly, fires: state.fires
   });
   if (json === lastSavedSession) return;
   try {
@@ -2021,6 +2154,7 @@ function updateSyncButton() {
   elements.btnToggleSync.classList.toggle('active', state.isSyncActive);
   elements.btnToggleSync.classList.toggle('paused', !state.isSyncActive);
   elements.syncStatusText.textContent = state.isSyncActive ? 'Sync on' : 'Sync paused';
+  scheduleFires();
 }
 
 function escapeHtml(text) {
@@ -2063,6 +2197,7 @@ function addCurrentAsBookmark(rawName) {
 function updateCoordsUI() {
   elements.coordsDisplay.textContent = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
   elements.zoomDisplay.textContent = formatZoom(state.zoom);
+  scheduleFires();
 }
 
 // Zoom affiché : entier si possible, sinon au dixième (16 / 16.5)
@@ -2118,6 +2253,7 @@ function setupEventListeners() {
     showToast(state.mirrorCursor ? 'Mirror cursor on' : 'Mirror cursor off');
   });
 
+  elements.btnFires.addEventListener('click', cycleFires);
 
   // "Map only" mode
   elements.btnToggleMapOnly.addEventListener('click', () => {

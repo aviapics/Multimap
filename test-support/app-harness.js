@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '..');
 
-const SCRIPTS = ['src/geo.js', 'src/providers.js', 'src/renderer/app.js']
+const SCRIPTS = ['src/geo.js', 'src/fires.js', 'src/providers.js', 'src/renderer/app.js']
   .filter((f) => fs.existsSync(path.join(ROOT, f)));
 
 function fakeElement() {

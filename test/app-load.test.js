@@ -59,17 +59,17 @@ function loadScripts(files) {
 }
 
 test('geo.js + providers.js + app.js se chargent sans erreur (ordre de index.html)', () => {
-  const { listeners } = loadScripts(['src/geo.js', 'src/providers.js', 'src/renderer/app.js']);
+  const { listeners } = loadScripts(['src/geo.js', 'src/fires.js', 'src/providers.js', 'src/renderer/app.js']);
   assert.equal(typeof listeners.DOMContentLoaded, 'function', 'init doit être branché sur DOMContentLoaded');
 });
 
 test('index.html charge bien les scripts dans cet ordre', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'src/renderer/index.html'), 'utf8');
   const order = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(order, ['../geo.js', '../providers.js', 'app.js']);
+  assert.deepEqual(order, ['../geo.js', '../fires.js', '../providers.js', 'app.js']);
 });
 
 test('init() s\'exécute sans erreur sur un DOM simulé', () => {
-  const { listeners } = loadScripts(['src/geo.js', 'src/providers.js', 'src/renderer/app.js']);
+  const { listeners } = loadScripts(['src/geo.js', 'src/fires.js', 'src/providers.js', 'src/renderer/app.js']);
   assert.doesNotThrow(() => listeners.DOMContentLoaded());
 });
